@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Downloader</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="vdl-header">
+    <h1>Video Downloader</h1>
+    <button class="vdl-btn-icon" id="vdl-refresh" title="Refresh">&#x27F3;</button>
+    <button class="vdl-btn-icon" id="vdl-clear" title="Clear all">&#x2715;</button>
+  </header>
+  <main>
+    <div class="vdl-empty" id="vdl-empty" hidden>
+      <p>No videos detected yet.</p>
+      <p class="vdl-empty-hint">Try playing the video, then refresh.</p>
+    </div>
+    <ul class="vdl-list" id="vdl-list"></ul>
+  </main>
+  <footer class="vdl-footer">
+    <span id="vdl-count">0 captures</span>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>
