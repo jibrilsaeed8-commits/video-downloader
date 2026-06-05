@@ -3,6 +3,7 @@
 // =============================================================================
 
 const BADGE_COLOR = '#2563eb';
+const BADGE_COLOR_AMBER = '#d97706';
 const FIFO_CAP = 200;
 const DEBOUNCE_MS = 100;
 
@@ -235,11 +236,19 @@ const persistDebounced = (tabId) => {
   debounceTimers.set(tabId, timer);
 };
 
-/** Update badge to reflect current capture count for a tab. */
+/** Update badge to reflect current capture count for a tab.
+ *  Badge is amber when the tab has captures but ALL are ciphered
+ *  (i.e. detected but not downloadable), blue otherwise.
+ */
 const updateBadge = (tabId) => {
-  const count = (captureMap.get(tabId) || []).length;
+  const entries = captureMap.get(tabId) || [];
+  const count = entries.length;
+  const allCiphered = count > 0 && entries.every((e) => e.kind === 'ciphered');
   chrome.action.setBadgeText({ tabId, text: count === 0 ? '' : String(count) });
-  chrome.action.setBadgeBackgroundColor({ tabId, color: BADGE_COLOR });
+  chrome.action.setBadgeBackgroundColor({
+    tabId,
+    color: allCiphered ? BADGE_COLOR_AMBER : BADGE_COLOR,
+  });
 };
 
 /**
@@ -424,6 +433,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       pageTitle: partial.pageTitle != null ? partial.pageTitle : null,
       source: partial.source || 'dom',
       extractor: partial.extractor != null ? partial.extractor : false,
+      note: partial.note != null ? partial.note : undefined,
     };
 
     addCapture(tabId, entry);
@@ -445,7 +455,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       try {
         await ensureOffscreen();
-        const { variantUrl, concurrency, filename } = message;
+        const { variantUrl, concurrency, filename, saveAs } = message;
         const entry = message.entry;
         const requestId = crypto.randomUUID();
         const mediaUrl = variantUrl || entry.url;
@@ -470,7 +480,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               return;
             }
             // Trigger browser download from the blob URL
-            chrome.downloads.download({ url: result.blobUrl, filename }, () => {
+            const dlOptions = { url: result.blobUrl, filename };
+            if (saveAs != null) dlOptions.saveAs = Boolean(saveAs);
+            chrome.downloads.download(dlOptions, () => {
               if (chrome.runtime.lastError) {
                 relayToPort(requestId, { type: 'hls.error', requestId, error: chrome.runtime.lastError.message });
               } else {

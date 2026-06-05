@@ -11,6 +11,7 @@
     <h1>Video Downloader</h1>
     <button class="vdl-btn-icon" id="vdl-refresh" title="Refresh">&#x27F3;</button>
     <button class="vdl-btn-icon" id="vdl-clear" title="Clear all">&#x2715;</button>
+    <button class="vdl-btn-icon" id="vdl-settings-open" title="Settings">&#x2699;</button>
   </header>
   <main>
     <!-- ===== List view ===== -->
@@ -21,6 +22,50 @@
       </div>
       <ul class="vdl-list" id="vdl-list"></ul>
     </div>
+
+    <!-- ===== Settings panel ===== -->
+    <section id="vdl-settings-panel" class="vdl-settings-panel" hidden>
+      <div class="vdl-settings-header">
+        <button class="vdl-btn-icon" id="vdl-settings-back" title="Back">&#x2190;</button>
+        <span class="vdl-settings-title">Settings</span>
+      </div>
+
+      <div class="vdl-settings-body">
+        <div class="vdl-settings-section">
+          <label class="vdl-settings-label" for="vdl-setting-folder">Download subfolder</label>
+          <input
+            type="text"
+            id="vdl-setting-folder"
+            class="vdl-setting-input"
+            placeholder="e.g. Videos (inside Downloads)"
+          />
+          <p class="vdl-settings-hint">Relative path appended to your Downloads folder.</p>
+        </div>
+
+        <div class="vdl-settings-section">
+          <label class="vdl-settings-label" for="vdl-setting-concurrency">
+            Parallel HLS chunks: <span id="vdl-setting-concurrency-val">4</span>
+          </label>
+          <input type="range" min="1" max="8" id="vdl-setting-concurrency" class="vdl-setting-range" />
+        </div>
+
+        <div class="vdl-settings-section vdl-settings-row">
+          <label class="vdl-settings-label" for="vdl-setting-saveas">Ask where to save each time</label>
+          <input type="checkbox" id="vdl-setting-saveas" class="vdl-setting-checkbox" />
+        </div>
+
+        <div class="vdl-settings-about">
+          <p class="vdl-about-name">Video Downloader</p>
+          <p class="vdl-about-version" id="vdl-about-version"></p>
+          <a class="vdl-about-link" id="vdl-about-readme" href="#" target="_blank">Open README</a>
+        </div>
+      </div>
+
+      <div class="vdl-settings-footer">
+        <button class="vdl-btn vdl-btn-cancel" id="vdl-settings-cancel">Back</button>
+        <button class="vdl-btn" id="vdl-settings-save">Save</button>
+      </div>
+    </section>
 
     <!-- ===== HLS panel ===== -->
     <section id="vdl-hls-panel" class="vdl-hls-panel" hidden>

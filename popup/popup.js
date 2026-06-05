@@ -1,6 +1,99 @@
 'use strict';
 
 // ============================================================
+// Settings
+// ============================================================
+
+/**
+ * In-memory settings cache, populated by loadSettings().
+ * @type {{ folder: string, concurrency: number, saveAs: boolean }}
+ */
+var _settings = { folder: '', concurrency: 4, saveAs: true };
+
+/**
+ * Load settings from chrome.storage.local into _settings.
+ * @param {function} [cb]  optional callback()
+ */
+function loadSettings(cb) {
+  try {
+    chrome.storage.local.get(
+      { folder: '', concurrency: 4, saveAs: true },
+      function(data) {
+        if (chrome.runtime.lastError) {
+          // Non-fatal: keep defaults
+        } else {
+          _settings.folder = typeof data.folder === 'string' ? data.folder : '';
+          _settings.concurrency = typeof data.concurrency === 'number' ? data.concurrency : 4;
+          _settings.saveAs = typeof data.saveAs === 'boolean' ? data.saveAs : true;
+        }
+        if (cb) cb();
+      }
+    );
+  } catch (e) {
+    if (cb) cb();
+  }
+}
+
+/**
+ * Save settings from the panel form to chrome.storage.local and _settings.
+ * @param {function} [cb]
+ */
+function saveSettings(cb) {
+  var folder = (document.getElementById('vdl-setting-folder').value || '').trim();
+  var concurrency = parseInt(document.getElementById('vdl-setting-concurrency').value, 10) || 4;
+  var saveAs = document.getElementById('vdl-setting-saveas').checked;
+
+  _settings.folder = folder;
+  _settings.concurrency = concurrency;
+  _settings.saveAs = saveAs;
+
+  try {
+    chrome.storage.local.set({ folder: folder, concurrency: concurrency, saveAs: saveAs }, function() {
+      if (cb) cb();
+    });
+  } catch (e) {
+    if (cb) cb();
+  }
+}
+
+/**
+ * Populate the settings panel form fields from _settings.
+ */
+function populateSettingsForm() {
+  document.getElementById('vdl-setting-folder').value = _settings.folder;
+  var concInput = document.getElementById('vdl-setting-concurrency');
+  concInput.value = String(_settings.concurrency);
+  document.getElementById('vdl-setting-concurrency-val').textContent = String(_settings.concurrency);
+  document.getElementById('vdl-setting-saveas').checked = _settings.saveAs;
+}
+
+/**
+ * Open the settings panel (hides list and HLS panel).
+ */
+function openSettingsPanel() {
+  populateSettingsForm();
+  document.getElementById('vdl-list-view').hidden = true;
+  document.getElementById('vdl-hls-panel').hidden = true;
+  document.getElementById('vdl-settings-panel').hidden = false;
+
+  // Populate version
+  try {
+    var manifest = chrome.runtime.getManifest();
+    document.getElementById('vdl-about-version').textContent = 'v' + (manifest.version || '0.1.0');
+  } catch (e) {
+    document.getElementById('vdl-about-version').textContent = 'v0.1.0';
+  }
+}
+
+/**
+ * Close the settings panel and return to list view.
+ */
+function closeSettingsPanel() {
+  document.getElementById('vdl-settings-panel').hidden = true;
+  document.getElementById('vdl-list-view').hidden = false;
+}
+
+// ============================================================
 // DOM helpers
 // ============================================================
 
@@ -230,9 +323,11 @@ function buildRow(entry) {
   if (isProgressive) {
     btn = el('button', { className: 'vdl-btn', type: 'button', textContent: 'Download' });
     btn.addEventListener('click', function() {
-      var safeName = filename;
+      var safe = sanitizeFilename(filename);
+      var dlFilename = (_settings.folder ? _settings.folder + '/' + safe : safe);
       try {
-        chrome.downloads.download({ url: entry.url, filename: safeName, saveAs: true },
+        chrome.downloads.download(
+          { url: entry.url, filename: dlFilename, saveAs: _settings.saveAs },
           function(dlId) {
             if (chrome.runtime.lastError) {
               showRowError(li, chrome.runtime.lastError.message || 'Download failed');
@@ -359,25 +454,27 @@ function loadCaptures() {
 // ============================================================
 
 document.addEventListener('DOMContentLoaded', function() {
-  // Resolve the active tab, then load captures
-  try {
-    chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-      if (chrome.runtime.lastError) {
-        showFooterError(chrome.runtime.lastError.message || 'Tab query error');
-        render([]);
-        return;
-      }
-      if (!tabs || tabs.length === 0) {
-        currentTabId = null;
-      } else {
-        currentTabId = tabs[0].id;
-      }
-      loadCaptures();
-    });
-  } catch (e) {
-    showFooterError(e.message || 'Init error');
-    render([]);
-  }
+  // Load settings first, then resolve the active tab and render captures
+  loadSettings(function() {
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+        if (chrome.runtime.lastError) {
+          showFooterError(chrome.runtime.lastError.message || 'Tab query error');
+          render([]);
+          return;
+        }
+        if (!tabs || tabs.length === 0) {
+          currentTabId = null;
+        } else {
+          currentTabId = tabs[0].id;
+        }
+        loadCaptures();
+      });
+    } catch (e) {
+      showFooterError(e.message || 'Init error');
+      render([]);
+    }
+  });
 
   // Refresh button
   document.getElementById('vdl-refresh').addEventListener('click', function() {
@@ -397,6 +494,31 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       render([]);
     });
+  });
+
+  // Settings gear button
+  document.getElementById('vdl-settings-open').addEventListener('click', function() {
+    openSettingsPanel();
+  });
+
+  // Settings panel — back / cancel
+  document.getElementById('vdl-settings-back').addEventListener('click', function() {
+    closeSettingsPanel();
+  });
+  document.getElementById('vdl-settings-cancel').addEventListener('click', function() {
+    closeSettingsPanel();
+  });
+
+  // Settings panel — save button
+  document.getElementById('vdl-settings-save').addEventListener('click', function() {
+    saveSettings(function() {
+      closeSettingsPanel();
+    });
+  });
+
+  // Settings concurrency slider live-update
+  document.getElementById('vdl-setting-concurrency').addEventListener('input', function() {
+    document.getElementById('vdl-setting-concurrency-val').textContent = this.value;
   });
 
   // HLS panel wiring
@@ -475,6 +597,12 @@ function openHlsPanel(entry) {
   // Header title
   var title = inferFilename(entry).replace(/\.m3u8$/i, '.mp4');
   document.getElementById('vdl-hls-title').textContent = title;
+
+  // Apply settings defaults to HLS concurrency slider
+  var concInput = document.getElementById('vdl-concurrency');
+  var concVal = document.getElementById('vdl-concurrency-val');
+  concInput.value = String(_settings.concurrency);
+  concVal.textContent = String(_settings.concurrency);
 
   // Reset UI
   document.getElementById('vdl-hls-warning').hidden = true;
@@ -620,9 +748,10 @@ function startHlsDownload(bypassWarn) {
   }
 
   var concurrency = parseInt(document.getElementById('vdl-concurrency').value, 10) || 4;
-  var filename = inferFilename(_hlsEntry).replace(/\.[a-z0-9]{2,5}$/i, '') + '.mp4';
-  filename = sanitizeFilename(filename);
-  if (!filename.endsWith('.mp4')) filename += '.mp4';
+  var baseName = inferFilename(_hlsEntry).replace(/\.[a-z0-9]{2,5}$/i, '') + '.mp4';
+  baseName = sanitizeFilename(baseName);
+  if (!baseName.endsWith('.mp4')) baseName += '.mp4';
+  var filename = _settings.folder ? _settings.folder + '/' + baseName : baseName;
 
   // Connect port before sending hls.start (SW registers it on connect)
   var requestId = 'pending-' + Date.now(); // temporary; SW returns real one
@@ -645,6 +774,7 @@ function startHlsDownload(bypassWarn) {
     variantUrl: variantUrl || null,
     concurrency: concurrency,
     filename: filename,
+    saveAs: _settings.saveAs,
   }, function(err, resp) {
     if (err || !resp || !resp.ok) {
       setHlsStatus('Failed to start: ' + (err || (resp && resp.error) || 'unknown'), true);
