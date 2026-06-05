@@ -2,5 +2,5 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
-vendor/ffmpeg/*.js
-vendor/ffmpeg/*.wasm
+vendor/ffmpeg/*
+!vendor/ffmpeg/README.md
