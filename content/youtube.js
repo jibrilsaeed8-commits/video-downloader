@@ -33,6 +33,26 @@
     return null;
   }
 
+  function extractBalancedJson(text, startIdx) {
+    if (text[startIdx] !== '{') return null;
+    var depth = 0;
+    var inStr = false;
+    var esc = false;
+    for (var i = startIdx; i < text.length; i++) {
+      var c = text[i];
+      if (esc) { esc = false; continue; }
+      if (inStr) {
+        if (c === '\\') { esc = true; continue; }
+        if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') { inStr = true; continue; }
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) return text.slice(startIdx, i + 1); }
+    }
+    return null;
+  }
+
   function parseJsonLoose(text) {
     if (!text) return null;
     try {
@@ -45,18 +65,20 @@
   // ─── Parse ytInitialPlayerResponse from inline scripts ────────────────────
 
   function readPlayerResponse() {
-    // Primary approach: look for var ytInitialPlayerResponse = {...};
-    var raw = extractFromScripts(/var\s+ytInitialPlayerResponse\s*=\s*(\{[\s\S]*?\});\s*(?:var|window|\}|<\/script>)/, 1);
-    if (raw) {
-      var parsed = parseJsonLoose(raw);
-      if (parsed) return parsed;
-    }
-
-    // Fallback: simpler regex that matches up to the first top-level closing brace sequence
-    var raw2 = extractFromScripts(/var\s+ytInitialPlayerResponse\s*=\s*(\{[\s\S]*?\});/, 1);
-    if (raw2) {
-      var parsed2 = parseJsonLoose(raw2);
-      if (parsed2) return parsed2;
+    // Primary approach: brace-balanced extraction for ytInitialPlayerResponse
+    var marker = /var\s+ytInitialPlayerResponse\s*=\s*\{/;
+    var scripts = document.querySelectorAll('script');
+    for (var i = 0; i < scripts.length; i++) {
+      var text = scripts[i].textContent || '';
+      var m = marker.exec(text);
+      if (m) {
+        var braceIdx = m.index + m[0].length - 1; // index of the opening '{'
+        var raw = extractBalancedJson(text, braceIdx);
+        if (raw) {
+          var parsed = parseJsonLoose(raw);
+          if (parsed) return parsed;
+        }
+      }
     }
 
     return null;

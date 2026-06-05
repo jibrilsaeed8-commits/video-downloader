@@ -14,6 +14,7 @@
       source: partial.source || 'vimeo',
       extractor: true,
     };
+    if (partial.note != null) entry.note = partial.note;
     try {
       chrome.runtime.sendMessage({ type: 'addCapture', entry: entry });
     } catch (_) {
@@ -28,6 +29,26 @@
       var text = scripts[i].textContent || '';
       var m = regex.exec(text);
       if (m && m[group]) return m[group];
+    }
+    return null;
+  }
+
+  function extractBalancedJson(text, startIdx) {
+    if (text[startIdx] !== '{') return null;
+    var depth = 0;
+    var inStr = false;
+    var esc = false;
+    for (var i = startIdx; i < text.length; i++) {
+      var c = text[i];
+      if (esc) { esc = false; continue; }
+      if (inStr) {
+        if (c === '\\') { esc = true; continue; }
+        if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') { inStr = true; continue; }
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) return text.slice(startIdx, i + 1); }
     }
     return null;
   }
@@ -101,7 +122,18 @@
   // ─── Strategy 1: parse playerConfig from inline scripts ───────────────────
 
   function tryInlineScripts() {
-    var raw = extractFromScripts(/playerConfig\s*=\s*(\{[\s\S]*?\});/, 1);
+    var marker = /playerConfig\s*=\s*\{/;
+    var scripts = document.querySelectorAll('script');
+    var raw = null;
+    for (var i = 0; i < scripts.length; i++) {
+      var text = scripts[i].textContent || '';
+      var m = marker.exec(text);
+      if (m) {
+        var braceIdx = m.index + m[0].length - 1; // index of the opening '{'
+        raw = extractBalancedJson(text, braceIdx);
+        if (raw) break;
+      }
+    }
     if (!raw) return false;
     var config = parseJsonLoose(raw);
     if (!config) return false;
