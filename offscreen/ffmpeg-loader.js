@@ -11,28 +11,43 @@
 let _instance = null;
 
 /**
+ * In-flight loading promise — shared by concurrent callers to avoid creating
+ * multiple FFmpeg instances (TOCTOU race between the _instance null-check and
+ * the async .load() call).
+ * @type {Promise<import('@ffmpeg/ffmpeg').FFmpeg>|null}
+ */
+let _loading = null;
+
+/**
  * Return (or create) the singleton FFmpeg instance.
+ * Concurrent callers share the same in-flight promise so only one .load() is
+ * ever called, mirroring the ensureOffscreen pattern in the service worker.
  * @returns {Promise<import('@ffmpeg/ffmpeg').FFmpeg>}
  */
 export async function getFFmpeg() {
   if (_instance) return _instance;
+  if (_loading) return _loading;
 
-  if (typeof window === 'undefined' || !window.FFmpegWASM) {
-    throw new Error('ffmpeg.wasm not vendored — see vendor/ffmpeg/README.md');
-  }
+  _loading = (async () => {
+    if (typeof window === 'undefined' || !window.FFmpegWASM) {
+      throw new Error('ffmpeg.wasm not vendored — see vendor/ffmpeg/README.md');
+    }
 
-  const { FFmpeg } = window.FFmpegWASM;
-  const ffmpeg = new FFmpeg();
+    const { FFmpeg } = window.FFmpegWASM;
+    const ffmpeg = new FFmpeg();
 
-  // Resolve vendor URLs via chrome.runtime so the extension's CSP allows them
-  const coreURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.js');
-  const wasmURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.wasm');
-  const workerURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.worker.js');
+    // Resolve vendor URLs via chrome.runtime so the extension's CSP allows them
+    const coreURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.js');
+    const wasmURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.wasm');
+    const workerURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.worker.js');
 
-  await ffmpeg.load({ coreURL, wasmURL, workerURL });
+    await ffmpeg.load({ coreURL, wasmURL, workerURL });
 
-  _instance = ffmpeg;
-  return _instance;
+    _instance = ffmpeg;
+    return ffmpeg;
+  })().finally(() => { _loading = null; });
+
+  return _loading;
 }
 
 /**
@@ -45,18 +60,20 @@ export async function muxTsToMp4(tsBytes) {
 
   await ffmpeg.writeFile('input.ts', tsBytes);
 
-  await ffmpeg.exec([
-    '-i', 'input.ts',
-    '-c', 'copy',
-    '-bsf:a', 'aac_adtstoasc',
-    'output.mp4',
-  ]);
-
-  const data = await ffmpeg.readFile('output.mp4');
-
-  // Clean up FS
-  try { await ffmpeg.deleteFile('input.ts'); } catch { /* ignore */ }
-  try { await ffmpeg.deleteFile('output.mp4'); } catch { /* ignore */ }
+  let data;
+  try {
+    await ffmpeg.exec([
+      '-i', 'input.ts',
+      '-c', 'copy',
+      '-bsf:a', 'aac_adtstoasc',
+      'output.mp4',
+    ]);
+    data = await ffmpeg.readFile('output.mp4');
+  } finally {
+    // Always clean up FS entries, even on failure, so the next mux can proceed
+    try { await ffmpeg.deleteFile('input.ts'); } catch { /* ignore */ }
+    try { await ffmpeg.deleteFile('output.mp4'); } catch { /* ignore */ }
+  }
 
   // readFile returns Uint8Array or FileData — normalise to Uint8Array
   if (data instanceof Uint8Array) return data;

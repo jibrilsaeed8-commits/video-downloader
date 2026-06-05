@@ -511,8 +511,8 @@ function openHlsPanel(entry) {
       _hlsVariants = [];
       document.getElementById('vdl-hls-variants-section').hidden = true;
       setHlsStatus('');
-      // Estimate size
-      annotateMediaSize(resp.totalDuration, null);
+      // Single media playlist: bandwidth unknown, so we cannot estimate total size.
+      // 2 GB warning is only shown when the master playlist provides bandwidth info.
       document.getElementById('vdl-hls-start').disabled = false;
     }
   });
@@ -740,6 +740,7 @@ function cancelHlsDownload() {
  */
 function resetHlsPanelAfterFinish() {
   _hlsRequestId = null;
+  _hlsPort = null;
   document.getElementById('vdl-hls-start').disabled = false;
   document.getElementById('vdl-hls-cancel').hidden = true;
 }

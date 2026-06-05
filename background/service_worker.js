@@ -19,15 +19,70 @@ const hlsActiveIds = new Set();
  */
 const hlsPorts = new Map();
 
+/**
+ * Buffer of progress/done/error messages keyed by requestId, held until the
+ * popup port connects (avoids dropping messages that arrive before the port).
+ * @type {Map<string, Array<object>>}
+ */
+const hlsBuffers = new Map();
+
+/**
+ * Relay a message to the popup port for requestId. If the port is not yet
+ * connected, buffer the message so it can be flushed on connect.
+ * @param {string} requestId
+ * @param {object} msg
+ */
+function relayToPort(requestId, msg) {
+  const port = hlsPorts.get(requestId);
+  if (port) {
+    try { port.postMessage(msg); } catch { /* popup closed */ }
+    return;
+  }
+  const buf = hlsBuffers.get(requestId) || [];
+  buf.push(msg);
+  hlsBuffers.set(requestId, buf);
+}
+
+/**
+ * Clear the port and buffer entries for a requestId after a grace period to
+ * avoid leaks when the popup port never connects (e.g. popup was closed).
+ * @param {string} requestId
+ */
+function schedulePortCleanup(requestId) {
+  setTimeout(() => {
+    hlsPorts.delete(requestId);
+    hlsBuffers.delete(requestId);
+  }, 5000);
+}
+
 /** Grace period (ms) before closing idle offscreen document. */
 const OFFSCREEN_GRACE_MS = 30_000;
 let _offscreenCloseTimer = null;
 
 /**
+ * Serialises concurrent ensureOffscreen calls so only one createDocument
+ * is ever in-flight at a time.
+ * @type {Promise<void>|null}
+ */
+let _creatingOffscreen = null;
+
+/**
  * Ensure the offscreen document exists. Creates it if absent.
+ * Concurrent callers share the same in-flight promise to avoid a race where
+ * two callers both pass the hasDocument() check and both call createDocument.
  * @returns {Promise<void>}
  */
 async function ensureOffscreen() {
+  if (_creatingOffscreen) return _creatingOffscreen;
+  _creatingOffscreen = _doEnsureOffscreen().finally(() => { _creatingOffscreen = null; });
+  return _creatingOffscreen;
+}
+
+/**
+ * Internal: do the actual offscreen document creation work.
+ * @returns {Promise<void>}
+ */
+async function _doEnsureOffscreen() {
   // chrome.offscreen.hasDocument() requires the offscreen permission.
   let exists = false;
   try {
@@ -76,15 +131,17 @@ function maybeCloseOffscreen() {
 }
 
 /**
- * Relay hls.progress messages from the offscreen document to the popup
- * via the long-lived port the popup opened.
+ * Relay hls.progress / hls.done / hls.error messages from the offscreen
+ * document to the popup via the long-lived port the popup opened.
+ * Messages that arrive before the port connects are buffered for later flush.
  */
 chrome.runtime.onMessage.addListener((message, _sender) => {
-  if (message.type === 'hls.progress') {
-    const port = hlsPorts.get(message.requestId);
-    if (port) {
-      try { port.postMessage(message); } catch { /* popup closed */ }
-    }
+  if (
+    message.type === 'hls.progress' ||
+    message.type === 'hls.done' ||
+    message.type === 'hls.error'
+  ) {
+    relayToPort(message.requestId, message);
     // Do not call sendResponse — this is a fire-and-forget relay.
     return false;
   }
@@ -99,6 +156,16 @@ chrome.runtime.onConnect.addListener((port) => {
   if (!port.name.startsWith('hls-')) return;
   const requestId = port.name.slice('hls-'.length);
   hlsPorts.set(requestId, port);
+
+  // Flush any messages that arrived before the port connected
+  const buf = hlsBuffers.get(requestId);
+  if (buf) {
+    for (const m of buf) {
+      try { port.postMessage(m); } catch { /* popup closed mid-flush */ }
+    }
+    hlsBuffers.delete(requestId);
+  }
+
   port.onDisconnect.addListener(() => {
     hlsPorts.delete(requestId);
   });
@@ -375,17 +442,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // Start an HLS download via offscreen
   if (type === 'hls.start') {
-    const { tabId, entry, variantUrl, concurrency, filename } = message;
-    const requestId = crypto.randomUUID();
-    const mediaUrl = variantUrl || entry.url;
+    (async () => {
+      try {
+        await ensureOffscreen();
+        const { variantUrl, concurrency, filename } = message;
+        const entry = message.entry;
+        const requestId = crypto.randomUUID();
+        const mediaUrl = variantUrl || entry.url;
 
-    ensureOffscreen()
-      .then(() => {
         hlsActiveIds.add(requestId);
-        // Remember port by requestId so progress events can be relayed
-        // (port is connected by popup before it sends hls.start)
-        const port = hlsPorts.get(requestId) || null;
 
+        // Kick off the download in the background — do not await here so that
+        // sendResponse is called immediately with the requestId.
         chrome.runtime.sendMessage({
           type: 'hls.download',
           requestId,
@@ -397,35 +465,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             maybeCloseOffscreen();
             if (!result || !result.ok) {
               const errMsg = (result && result.error) || 'Download failed';
-              const p = hlsPorts.get(requestId);
-              if (p) { try { p.postMessage({ type: 'hls.error', error: errMsg }); p.disconnect(); } catch {} }
-              hlsPorts.delete(requestId);
+              relayToPort(requestId, { type: 'hls.error', requestId, error: errMsg });
+              schedulePortCleanup(requestId);
               return;
             }
             // Trigger browser download from the blob URL
-            chrome.downloads.download({ url: result.blobUrl, filename }, (dlId) => {
+            chrome.downloads.download({ url: result.blobUrl, filename }, () => {
               if (chrome.runtime.lastError) {
-                const p2 = hlsPorts.get(requestId);
-                if (p2) { try { p2.postMessage({ type: 'hls.error', error: chrome.runtime.lastError.message }); p2.disconnect(); } catch {} }
+                relayToPort(requestId, { type: 'hls.error', requestId, error: chrome.runtime.lastError.message });
               } else {
-                const p2 = hlsPorts.get(requestId);
-                if (p2) { try { p2.postMessage({ type: 'hls.done', sizeBytes: result.sizeBytes }); p2.disconnect(); } catch {} }
+                relayToPort(requestId, { type: 'hls.done', requestId, sizeBytes: result.sizeBytes });
               }
-              hlsPorts.delete(requestId);
+              schedulePortCleanup(requestId);
             });
           })
           .catch((err) => {
             hlsActiveIds.delete(requestId);
             maybeCloseOffscreen();
-            const p = hlsPorts.get(requestId);
-            if (p) { try { p.postMessage({ type: 'hls.error', error: String(err) }); p.disconnect(); } catch {} }
-            hlsPorts.delete(requestId);
+            relayToPort(requestId, { type: 'hls.error', requestId, error: String(err) });
+            schedulePortCleanup(requestId);
           });
-      })
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
 
-    sendResponse({ ok: true, requestId });
-    return false;
+        sendResponse({ ok: true, requestId });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
+    })();
+    return true;  // async response
   }
 
   // Cancel an active HLS download
