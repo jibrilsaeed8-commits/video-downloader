@@ -9,7 +9,8 @@
     "storage",
     "scripting",
     "offscreen",
-    "activeTab"
+    "activeTab",
+    "webNavigation"
   ],
   "host_permissions": ["<all_urls>"],
   "background": {
