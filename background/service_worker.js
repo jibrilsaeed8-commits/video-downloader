@@ -119,10 +119,8 @@ const clearTab = (tabId) => {
 };
 
 // =============================================================================
-// 5. Badge updater  (see updateBadge above in section 4 — intentionally co-located)
+// 5. Badge updater
 // =============================================================================
-
-// updateBadge is defined above alongside the store ops that call it.
 
 // =============================================================================
 // 6. webRequest listener
@@ -217,6 +215,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (type === 'getCaptures') {
     const tabId = message.tabId;
+    if (typeof tabId !== 'number') {
+      sendResponse({ captures: [], error: 'tabId required' });
+      return false;
+    }
     const captures = captureMap.get(tabId) || [];
     sendResponse({ captures });
     return false; // synchronous
@@ -224,6 +226,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (type === 'clearCaptures') {
     const tabId = message.tabId;
+    if (typeof tabId !== 'number') {
+      sendResponse({ ok: false, error: 'tabId required' });
+      return true;
+    }
     clearTab(tabId);
     sendResponse({ ok: true });
     return false;
@@ -237,6 +243,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     const partial = message.entry || {};
+    if (typeof partial.url !== 'string' || !partial.url) {
+      sendResponse({ ok: false, error: 'url required' });
+      return true;
+    }
     /** @type {object} MediaEntry */
     const entry = {
       id: partial.id || crypto.randomUUID(),
@@ -293,6 +303,9 @@ const restoreFromSession = async () => {
   }
 };
 
+// NOTE: restoreFromSession is async; on the first event after SW wake-up
+// (~1ms window) handlers may see an empty in-memory map before storage
+// has been read back. Acceptable trade-off — popup re-queries on open.
 // Run on every SW boot (both fresh install and wake from idle)
 restoreFromSession();
 
