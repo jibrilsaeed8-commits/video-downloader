@@ -1,0 +1,200 @@
+/**
+ * m3u8-parser.js — minimal HLS playlist parser.
+ * Pure functions, no DOM, no imports.
+ */
+
+'use strict';
+
+/**
+ * Resolve a potentially-relative URL against a base URL.
+ * @param {string} url
+ * @param {string} base
+ * @returns {string}
+ */
+function resolveUrl(url, base) {
+  if (!url) return url;
+  try {
+    return new URL(url, base).href;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Parse an attribute list string from a tag like:
+ *   BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"
+ * Returns an object with upper-cased keys.
+ * @param {string} attrStr
+ * @returns {Record<string, string>}
+ */
+function parseAttrs(attrStr) {
+  var result = {};
+  // Match KEY=VALUE or KEY="VALUE" pairs
+  var re = /([A-Z0-9_-]+)=("(?:[^"\\]|\\.)*"|[^,]*)/g;
+  var m;
+  while ((m = re.exec(attrStr)) !== null) {
+    var key = m[1];
+    var val = m[2];
+    // Strip surrounding quotes
+    if (val.charAt(0) === '"' && val.charAt(val.length - 1) === '"') {
+      val = val.slice(1, -1);
+    }
+    result[key] = val;
+  }
+  return result;
+}
+
+/**
+ * Build a human-readable variant name.
+ * @param {object} attrs — parsed EXT-X-STREAM-INF attrs
+ * @returns {string}
+ */
+function variantName(attrs) {
+  var bw = attrs['BANDWIDTH'];
+  var res = attrs['RESOLUTION'];
+  var mbps = bw ? (parseInt(bw, 10) / 1e6).toFixed(1) + ' Mbps' : null;
+
+  var height = null;
+  if (res) {
+    var parts = res.split('x');
+    if (parts.length === 2) height = parts[1] + 'p';
+  }
+
+  if (height && mbps) return height + ' · ' + mbps;
+  if (height) return height;
+  if (mbps) return mbps;
+  return 'audio';
+}
+
+/**
+ * Parse an M3U8 playlist text.
+ *
+ * Returns one of:
+ *   { kind: 'master', variants: Array<{url, bandwidth, resolution, codecs, name}> }
+ *   { kind: 'media', segments: Array<{url, duration, byteRange?, init?}>,
+ *     totalDuration: number, targetDuration: number, encrypted: boolean }
+ *
+ * @param {string} text       — raw playlist text
+ * @param {string} baseUrl    — used to resolve relative URIs
+ * @returns {object}
+ */
+export function parseM3U8(text, baseUrl) {
+  var lines = text.split(/\r?\n/);
+  var isMaster = false;
+  var variants = [];
+  var segments = [];
+  var totalDuration = 0;
+  var targetDuration = 0;
+  var encrypted = false;
+
+  // Master detection pass
+  for (var i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
+      isMaster = true;
+      break;
+    }
+  }
+
+  if (isMaster) {
+    // ---- Master playlist ----
+    var pendingVariant = null;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line || line === '#EXTM3U') continue;
+
+      if (line.startsWith('#EXT-X-STREAM-INF:')) {
+        var attrStr = line.slice('#EXT-X-STREAM-INF:'.length);
+        pendingVariant = parseAttrs(attrStr);
+        continue;
+      }
+
+      if (pendingVariant && !line.startsWith('#')) {
+        var url = resolveUrl(line, baseUrl);
+        variants.push({
+          url,
+          bandwidth: pendingVariant['BANDWIDTH'] ? parseInt(pendingVariant['BANDWIDTH'], 10) : 0,
+          resolution: pendingVariant['RESOLUTION'] || null,
+          codecs: pendingVariant['CODECS'] || null,
+          name: variantName(pendingVariant),
+        });
+        pendingVariant = null;
+        continue;
+      }
+    }
+
+    // Sort descending by bandwidth
+    variants.sort(function(a, b) { return b.bandwidth - a.bandwidth; });
+
+    return { kind: 'master', variants };
+  }
+
+  // ---- Media playlist ----
+  var pendingDuration = null;
+  var pendingByteRange = null;
+  var byteRangeOffset = 0; // running offset for relative byte-ranges
+  var hasMap = false;
+
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (!line || line === '#EXTM3U') continue;
+
+    if (line.startsWith('#EXT-X-TARGETDURATION:')) {
+      targetDuration = parseFloat(line.slice('#EXT-X-TARGETDURATION:'.length)) || 0;
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-KEY:')) {
+      var keyAttrs = parseAttrs(line.slice('#EXT-X-KEY:'.length));
+      if (keyAttrs['METHOD'] && keyAttrs['METHOD'] !== 'NONE') {
+        encrypted = true;
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-MAP:')) {
+      var mapAttrs = parseAttrs(line.slice('#EXT-X-MAP:'.length));
+      if (mapAttrs['URI']) {
+        var mapUrl = resolveUrl(mapAttrs['URI'], baseUrl);
+        segments.push({ init: true, url: mapUrl });
+        hasMap = true;
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXTINF:')) {
+      var durStr = line.slice('#EXTINF:'.length).split(',')[0];
+      pendingDuration = parseFloat(durStr) || 0;
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      var brStr = line.slice('#EXT-X-BYTERANGE:'.length);
+      var atParts = brStr.split('@');
+      var length = parseInt(atParts[0], 10);
+      var offset = atParts.length > 1 ? parseInt(atParts[1], 10) : byteRangeOffset;
+      pendingByteRange = { offset, length };
+      byteRangeOffset = offset + length;
+      continue;
+    }
+
+    // URI line (non-tag, non-empty)
+    if (!line.startsWith('#')) {
+      if (pendingDuration !== null) {
+        var seg = {
+          url: resolveUrl(line, baseUrl),
+          duration: pendingDuration,
+        };
+        if (pendingByteRange) {
+          seg.byteRange = pendingByteRange;
+          pendingByteRange = null;
+        }
+        segments.push(seg);
+        totalDuration += pendingDuration;
+        pendingDuration = null;
+      }
+      continue;
+    }
+  }
+
+  return { kind: 'media', segments, totalDuration, targetDuration, encrypted };
+}
