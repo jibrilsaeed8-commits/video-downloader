@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Downloader</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="vdl-header">
+    <h1>Video Downloader</h1>
+    <button class="vdl-btn-icon" id="vdl-refresh" title="Refresh">&#x27F3;</button>
+    <button class="vdl-btn-icon" id="vdl-clear" title="Clear all">&#x2715;</button>
+    <button class="vdl-btn-icon" id="vdl-settings-open" title="Settings">&#x2699;</button>
+  </header>
+  <main>
+    <!-- ===== List view ===== -->
+    <div id="vdl-list-view">
+      <div class="vdl-empty" id="vdl-empty" hidden>
+        <p>No videos detected yet.</p>
+        <p class="vdl-empty-hint">Try playing the video, then refresh.</p>
+      </div>
+      <ul class="vdl-list" id="vdl-list"></ul>
+    </div>
+
+    <!-- ===== Settings panel ===== -->
+    <section id="vdl-settings-panel" class="vdl-settings-panel" hidden>
+      <div class="vdl-settings-header">
+        <button class="vdl-btn-icon" id="vdl-settings-back" title="Back">&#x2190;</button>
+        <span class="vdl-settings-title">Settings</span>
+      </div>
+
+      <div class="vdl-settings-body">
+        <div class="vdl-settings-section">
+          <label class="vdl-settings-label" for="vdl-setting-folder">Download subfolder</label>
+          <input
+            type="text"
+            id="vdl-setting-folder"
+            class="vdl-setting-input"
+            placeholder="e.g. Videos (inside Downloads)"
+          />
+          <p class="vdl-settings-hint">Relative path appended to your Downloads folder.</p>
+        </div>
+
+        <div class="vdl-settings-section">
+          <label class="vdl-settings-label" for="vdl-setting-concurrency">
+            Parallel HLS chunks: <span id="vdl-setting-concurrency-val">4</span>
+          </label>
+          <input type="range" min="1" max="8" id="vdl-setting-concurrency" class="vdl-setting-range" />
+        </div>
+
+        <div class="vdl-settings-section vdl-settings-row">
+          <label class="vdl-settings-label" for="vdl-setting-saveas">Ask where to save each time</label>
+          <input type="checkbox" id="vdl-setting-saveas" class="vdl-setting-checkbox" />
+        </div>
+
+        <div class="vdl-settings-about">
+          <p class="vdl-about-name">Video Downloader</p>
+          <p class="vdl-about-version" id="vdl-about-version"></p>
+          <a class="vdl-about-link" id="vdl-about-readme" href="#" target="_blank">Open README</a>
+        </div>
+      </div>
+
+      <div class="vdl-settings-footer">
+        <button class="vdl-btn vdl-btn-cancel" id="vdl-settings-cancel">Back</button>
+        <button class="vdl-btn" id="vdl-settings-save">Save</button>
+      </div>
+    </section>
+
+    <!-- ===== HLS panel ===== -->
+    <section id="vdl-hls-panel" class="vdl-hls-panel" hidden>
+      <div class="vdl-hls-header">
+        <button class="vdl-btn-icon" id="vdl-hls-back" title="Back">&#x2190;</button>
+        <span class="vdl-hls-title" id="vdl-hls-title">HLS Download</span>
+      </div>
+
+      <div class="vdl-hls-body">
+        <!-- Variant / quality selector -->
+        <div class="vdl-hls-section" id="vdl-hls-variants-section">
+          <label class="vdl-hls-label">Quality</label>
+          <ul class="vdl-variants" id="vdl-variants"></ul>
+        </div>
+
+        <!-- Concurrency slider -->
+        <div class="vdl-hls-section">
+          <label class="vdl-hls-label" for="vdl-concurrency">
+            Parallel chunks: <span id="vdl-concurrency-val">4</span>
+          </label>
+          <input type="range" id="vdl-concurrency" min="1" max="8" value="4" />
+        </div>
+
+        <!-- Size warning -->
+        <div class="vdl-hls-warning" id="vdl-hls-warning" hidden>
+          <span id="vdl-hls-warning-text"></span>
+          <div class="vdl-hls-warning-actions">
+            <button class="vdl-btn vdl-btn-sm" id="vdl-hls-warn-continue">Continue</button>
+            <button class="vdl-btn vdl-btn-sm vdl-btn-cancel" id="vdl-hls-warn-cancel">Cancel</button>
+          </div>
+        </div>
+
+        <!-- Progress -->
+        <div class="vdl-hls-section" id="vdl-hls-progress-section" hidden>
+          <progress id="vdl-hls-progress" max="100" value="0"></progress>
+          <span class="vdl-hls-progress-text" id="vdl-hls-progress-text"></span>
+        </div>
+
+        <!-- Status line -->
+        <div class="vdl-hls-status" id="vdl-hls-status"></div>
+      </div>
+
+      <div class="vdl-hls-footer">
+        <button class="vdl-btn" id="vdl-hls-start">Start Download</button>
+        <button class="vdl-btn vdl-btn-cancel" id="vdl-hls-cancel" hidden>Cancel</button>
+      </div>
+    </section>
+  </main>
+  <footer class="vdl-footer">
+    <span id="vdl-count">0 captures</span>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

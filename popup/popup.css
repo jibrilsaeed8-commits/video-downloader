@@ -1,0 +1,549 @@
+/* ============================================================
+   Video Downloader — popup styles
+   Dark theme, system font, 360px width, flex column layout.
+   ============================================================ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  width: 360px;
+  max-height: 500px;
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 13px;
+  background: #0f172a;
+  color: #e2e8f0;
+  overflow: hidden;
+}
+
+/* ---- Header ---- */
+.vdl-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: #1e293b;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+}
+
+.vdl-header h1 {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.vdl-btn-icon {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+  line-height: 1;
+  transition: color 0.15s, background 0.15s;
+}
+
+.vdl-btn-icon:hover {
+  background: rgba(255,255,255,0.06);
+  color: #e2e8f0;
+}
+
+#vdl-clear:hover {
+  color: #dc2626;
+}
+
+/* ---- Main / scrollable area ---- */
+main {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+main::-webkit-scrollbar {
+  width: 4px;
+}
+
+main::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+main::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.15);
+  border-radius: 2px;
+}
+
+/* ---- Empty state ---- */
+.vdl-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: #94a3b8;
+}
+
+.vdl-empty-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+/* ---- List ---- */
+.vdl-list {
+  list-style: none;
+}
+
+.vdl-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+
+.vdl-list li.vdl-row-disabled {
+  opacity: 0.5;
+}
+
+/* ---- Type badge ---- */
+.vdl-badge {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+
+.vdl-badge-mp4  { background: #16a34a; }
+.vdl-badge-webm { background: #16a34a; }
+.vdl-badge-mov  { background: #16a34a; }
+.vdl-badge-mkv  { background: #16a34a; }
+.vdl-badge-vid  { background: #16a34a; }
+.vdl-badge-hls  { background: #7c3aed; }
+.vdl-badge-dash { background: #ea580c; }
+.vdl-badge-err  { background: #dc2626; }
+
+/* ---- Row info ---- */
+.vdl-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.vdl-filename {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  font-size: 13px;
+  color: #e2e8f0;
+}
+
+.vdl-meta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #94a3b8;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vdl-extractor-badge {
+  background: #2563eb;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* ---- Action button ---- */
+.vdl-action {
+  flex-shrink: 0;
+}
+
+.vdl-btn {
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+
+.vdl-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.vdl-btn:disabled {
+  background: #334155;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.vdl-row-error {
+  font-size: 11px;
+  color: #f87171;
+  padding: 0 12px 6px 58px;
+}
+
+/* ---- Footer ---- */
+.vdl-footer {
+  padding: 6px 12px;
+  background: #1e293b;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  font-size: 11px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.vdl-footer-error {
+  color: #f87171;
+}
+
+/* ============================================================
+   HLS Panel
+   ============================================================ */
+
+.vdl-hls-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.vdl-hls-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #1e293b;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+}
+
+.vdl-hls-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vdl-hls-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vdl-hls-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vdl-hls-label {
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 600;
+}
+
+/* Variant list */
+.vdl-variants {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vdl-variants li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.vdl-variants li:hover {
+  background: rgba(255,255,255,0.05);
+}
+
+.vdl-variants input[type='radio'] {
+  accent-color: #2563eb;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.vdl-variants label {
+  font-size: 12px;
+  color: #e2e8f0;
+  cursor: pointer;
+  flex: 1;
+}
+
+/* Concurrency slider */
+#vdl-concurrency {
+  width: 100%;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+/* Size warning */
+.vdl-hls-warning {
+  background: rgba(251,191,36,0.1);
+  border: 1px solid rgba(251,191,36,0.3);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #fbbf24;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vdl-hls-warning-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* Progress bar */
+#vdl-hls-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  border: none;
+  background: #1e293b;
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+#vdl-hls-progress::-webkit-progress-bar {
+  background: #334155;
+  border-radius: 3px;
+}
+
+#vdl-hls-progress::-webkit-progress-value {
+  background: #2563eb;
+  border-radius: 3px;
+  transition: width 0.2s;
+}
+
+#vdl-hls-progress::-moz-progress-bar {
+  background: #2563eb;
+  border-radius: 3px;
+}
+
+.vdl-hls-progress-text {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+/* Status line */
+.vdl-hls-status {
+  font-size: 12px;
+  color: #94a3b8;
+  min-height: 16px;
+}
+
+.vdl-hls-status.vdl-hls-error {
+  color: #f87171;
+}
+
+.vdl-hls-status.vdl-hls-done {
+  color: #4ade80;
+}
+
+/* Panel footer */
+.vdl-hls-footer {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+}
+
+.vdl-hls-footer .vdl-btn {
+  flex: 1;
+}
+
+/* Small variant of the action button */
+.vdl-btn-sm {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.vdl-btn-cancel {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.vdl-btn-cancel:hover:not(:disabled) {
+  background: #dc2626;
+  color: #fff;
+}
+
+/* ============================================================
+   Settings Panel
+   ============================================================ */
+
+.vdl-settings-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.vdl-settings-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #1e293b;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+}
+
+.vdl-settings-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+  flex: 1;
+}
+
+.vdl-settings-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vdl-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vdl-settings-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.vdl-settings-label {
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 600;
+}
+
+.vdl-settings-hint {
+  font-size: 10px;
+  color: #475569;
+  margin-top: 2px;
+}
+
+.vdl-setting-input {
+  background: #1e293b;
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 5px;
+  color: #e2e8f0;
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.vdl-setting-input:focus {
+  border-color: #2563eb;
+}
+
+.vdl-setting-input::placeholder {
+  color: #475569;
+}
+
+.vdl-setting-range {
+  width: 100%;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.vdl-setting-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vdl-settings-about {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vdl-about-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.vdl-about-version {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.vdl-about-link {
+  font-size: 11px;
+  color: #2563eb;
+  text-decoration: none;
+  margin-top: 2px;
+}
+
+.vdl-about-link:hover {
+  text-decoration: underline;
+}
+
+.vdl-settings-footer {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+}
+
+.vdl-settings-footer .vdl-btn {
+  flex: 1;
+}
