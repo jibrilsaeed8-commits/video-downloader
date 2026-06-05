@@ -141,6 +141,7 @@ main::-webkit-scrollbar-thumb {
 }
 
 .vdl-filename {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

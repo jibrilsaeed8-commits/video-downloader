@@ -61,6 +61,7 @@ function humanSize(bytes) {
 function sanitizeFilename(s) {
   return s
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\.\.+/g, '_')
     .trim()
     .slice(0, 100);
 }
@@ -171,12 +172,14 @@ var currentTabId = null;
  * @param {string} msg
  */
 function showFooterError(msg) {
-  var footer = document.getElementById('vdl-count');
-  footer.textContent = msg;
-  footer.className = 'vdl-footer-error';
-  setTimeout(function() {
-    footer.className = '';
-    renderCount(0);
+  var countEl = document.getElementById('vdl-count');
+  var prev = countEl.textContent;
+  countEl.textContent = msg;
+  countEl.classList.add('vdl-error');
+  clearTimeout(showFooterError._t);
+  showFooterError._t = setTimeout(function() {
+    countEl.classList.remove('vdl-error');
+    countEl.textContent = prev;
   }, 4000);
 }
 
