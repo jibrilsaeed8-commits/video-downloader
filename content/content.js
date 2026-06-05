@@ -2,6 +2,7 @@
   'use strict';
 
   // ─── Dedup set ────────────────────────────────────────────────────────────
+  const SEEN_CAP = 2000;
   const seen = new Set();
 
   // ─── URL filter ──────────────────────────────────────────────────────────
@@ -21,6 +22,7 @@
   function sendUrl(url) {
     if (!isValidUrl(url)) return;
     if (seen.has(url)) return;
+    if (seen.size >= SEEN_CAP) seen.clear();
     seen.add(url);
     try {
       chrome.runtime.sendMessage({
