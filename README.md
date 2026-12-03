@@ -30,8 +30,8 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/video-download-extension.git
-cd video-download-extension
+git clone https://github.com/jibrilsaeed8-commits/video-downloader.git
+cd video-downloader
 ```
 
 ### 2. Download ffmpeg.wasm vendor files
@@ -50,7 +50,7 @@ See `vendor/ffmpeg/README.md` for the exact CDN URLs and SHA-256 checksums.
 
 1. Open `chrome://extensions` in Chrome.
 2. Enable **Developer mode** (toggle in the top-right corner).
-3. Click **Load unpacked** and select the `video-download-extension` folder.
+3. Click **Load unpacked** and select the `video-downloader` folder.
 4. The Video Downloader icon appears in the toolbar.
 
 ---
