@@ -68,3 +68,16 @@ export function progressFraction(job) {
   if (job.state !== 'running' || !p.total) return null;
   return job.kind === 'hls' ? p.done / p.total : p.bytes / p.total;
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "just now", "5 min ago", "3 h ago", "yesterday", else "7 Dec". */
+export function relativeTime(ts, now = Date.now()) {
+  const s = Math.max(0, (now - ts) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 24 * 3600) return Math.floor(s / 3600) + ' h ago';
+  if (s < 48 * 3600) return 'yesterday';
+  const d = new Date(ts);
+  return d.getDate() + ' ' + MONTHS[d.getMonth()];
+}

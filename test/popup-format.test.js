@@ -37,3 +37,13 @@ test('progressText per job state', () => {
   assert.equal(progressText({ state: 'muxing' }), 'Muxing…');
   assert.equal(progressText({ state: 'saving' }), 'Saving…');
 });
+
+test('relativeTime', async () => {
+  const { relativeTime } = await import('../popup/format.js');
+  const now = Date.UTC(2026, 11, 12, 12, 0, 0);
+  assert.equal(relativeTime(now - 20_000, now), 'just now');
+  assert.equal(relativeTime(now - 90_000, now), '1 min ago');
+  assert.equal(relativeTime(now - 3 * 3600e3, now), '3 h ago');
+  assert.equal(relativeTime(now - 30 * 3600e3, now), 'yesterday');
+  assert.match(relativeTime(now - 5 * 86400e3, now), /^\d{1,2} \w{3}$/);
+});
