@@ -1,15 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
-
-// popup/filename.js is a classic script that defines globals; run it in a
-// sandbox and pull the functions out.
-const src = readFileSync(new URL('../popup/filename.js', import.meta.url), 'utf8');
-const ctx = { URL };
-vm.createContext(ctx);
-vm.runInContext(src, ctx);
-const { sanitizeFilename, sanitizeFolder, joinDownloadPath, inferFilename } = ctx;
+import { sanitizeFilename, sanitizeFolder, joinDownloadPath, inferFilename } from '../background/filename-core.js';
 
 test('sanitizeFilename: forbidden chars, dots, trailing dot/space, reserved names', () => {
   assert.equal(sanitizeFilename('a<b>:c"d/e\\f|g?h*i'), 'a_b__c_d_e_f_g_h_i');
