@@ -39,7 +39,8 @@ function loadSettings(cb) {
  * @param {function} [cb]
  */
 function saveSettings(cb) {
-  var folder = (document.getElementById('vdl-setting-folder').value || '').trim();
+  var folder = sanitizeFolder(document.getElementById('vdl-setting-folder').value || '');
+  document.getElementById('vdl-setting-folder').value = folder;
   var concurrency = parseInt(document.getElementById('vdl-setting-concurrency').value, 10) || 4;
   var saveAs = document.getElementById('vdl-setting-saveas').checked;
 
@@ -146,40 +147,7 @@ function humanSize(bytes) {
   return bytes + ' B';
 }
 
-/**
- * Replace characters forbidden in filenames and trim to 100 chars.
- * @param {string} s
- * @returns {string}
- */
-function sanitizeFilename(s) {
-  return s
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-    .replace(/\.\.+/g, '_')
-    .trim()
-    .slice(0, 100);
-}
-
-/**
- * Derive a short extension label from kind + url + contentType.
- * @param {object} entry  MediaEntry
- * @returns {string}
- */
-function extLabel(entry) {
-  if (entry.kind === 'hls') return 'HLS';
-  if (entry.kind === 'dash') return 'DASH';
-  if (entry.kind === 'ciphered') return '✕';
-
-  // progressive — inspect URL then content-type
-  var url = entry.url || '';
-  var ct = (entry.contentType || '').toLowerCase();
-
-  if (/\.webm(\?|#|$)/i.test(url) || ct.indexOf('webm') !== -1) return 'WEBM';
-  if (/\.(mov|quicktime)(\?|#|$)/i.test(url) || ct.indexOf('quicktime') !== -1) return 'MOV';
-  if (/\.mkv(\?|#|$)/i.test(url) || ct.indexOf('matroska') !== -1) return 'MKV';
-  if (/\.mp4(\?|#|$)/i.test(url) || ct.indexOf('mp4') !== -1) return 'MP4';
-  if (/\.ts(\?|#|$)/i.test(url) || ct.indexOf('mpeg2') !== -1) return 'TS';
-  return 'VID';
-}
+// sanitizeFilename, extLabel, inferFilename, joinDownloadPath: popup/filename.js
 
 /**
  * Derive the CSS modifier class for the type badge.
@@ -190,44 +158,6 @@ function badgeClass(entry) {
   var label = extLabel(entry).toLowerCase();
   if (label === '✕') return 'vdl-badge vdl-badge-err';
   return 'vdl-badge vdl-badge-' + label;
-}
-
-/**
- * Infer a download filename from a MediaEntry.
- * @param {object} entry  MediaEntry
- * @returns {string}
- */
-function inferFilename(entry) {
-  // Try last URL path segment
-  var name = '';
-  try {
-    var u = new URL(entry.url);
-    var seg = u.pathname.split('/').pop();
-    if (seg) name = decodeURIComponent(seg);
-  } catch (e) {
-    // non-parseable URL
-  }
-
-  // Derive extension
-  var label = extLabel(entry);
-  var extMap = { 'MP4': '.mp4', 'WEBM': '.webm', 'MOV': '.mov', 'MKV': '.mkv',
-                 'TS': '.ts', 'HLS': '.m3u8', 'DASH': '.mpd', 'VID': '.mp4' };
-  var ext = extMap[label] || '.mp4';
-
-  if (name && name !== '') {
-    // Ensure it has an extension
-    if (!/\.[a-z0-9]{2,5}$/i.test(name)) name += ext;
-    return sanitizeFilename(name);
-  }
-
-  // Fall back to pageTitle
-  if (entry.pageTitle) {
-    return sanitizeFilename(entry.pageTitle.slice(0, 80)) + ext;
-  }
-
-  // Last resort: video-{short-id}
-  var shortId = (entry.id || 'x').slice(0, 8);
-  return 'video-' + shortId + ext;
 }
 
 // ============================================================
@@ -323,8 +253,7 @@ function buildRow(entry) {
   if (isProgressive) {
     btn = el('button', { className: 'vdl-btn', type: 'button', textContent: 'Download' });
     btn.addEventListener('click', function() {
-      var safe = sanitizeFilename(filename);
-      var dlFilename = (_settings.folder ? _settings.folder + '/' + safe : safe);
+      var dlFilename = joinDownloadPath(_settings.folder, filename);
       try {
         chrome.downloads.download(
           { url: entry.url, filename: dlFilename, saveAs: _settings.saveAs },
@@ -727,11 +656,13 @@ function startHlsDownload(bypassWarn) {
 
   // Determine chosen variant URL
   var variantUrl = null;
+  var audioUrl = null;
   if (_hlsIsMaster && _hlsVariants.length > 0) {
     var checked = document.querySelector('input[name="vdl-variant"]:checked');
     var idx = checked ? parseInt(checked.value, 10) : 0;
     var chosen = _hlsVariants[idx] || _hlsVariants[0];
     variantUrl = chosen.url;
+    audioUrl = chosen.audioUrl || null;
 
     // Large-file warning
     if (!bypassWarn) {
@@ -739,8 +670,8 @@ function startHlsDownload(bypassWarn) {
       // Re-probe media playlist duration is expensive; use rough estimate via
       // bandwidth alone is not possible without duration. Skip size check if
       // we don't have it. The media probe path handles single playlists.
-      // For master we show a reminder only when bandwidth > 8 Mbps.
-      if (bandwidth > 8e6) {
+      // For master we show a reminder only when bandwidth > 20 Mbps (roughly 4K).
+      if (bandwidth > 20e6) {
         showHlsSizeWarning('Selected quality is ' + (bandwidth / 1e6).toFixed(1) + ' Mbps. Large files may take a while — continue?');
         return;
       }
@@ -749,9 +680,8 @@ function startHlsDownload(bypassWarn) {
 
   var concurrency = parseInt(document.getElementById('vdl-concurrency').value, 10) || 4;
   var baseName = inferFilename(_hlsEntry).replace(/\.[a-z0-9]{2,5}$/i, '') + '.mp4';
-  baseName = sanitizeFilename(baseName);
-  if (!baseName.endsWith('.mp4')) baseName += '.mp4';
-  var filename = _settings.folder ? _settings.folder + '/' + baseName : baseName;
+  var filename = joinDownloadPath(_settings.folder, baseName);
+  if (!filename.endsWith('.mp4')) filename += '.mp4';
 
   // Connect port before sending hls.start (SW registers it on connect)
   var requestId = 'pending-' + Date.now(); // temporary; SW returns real one
@@ -772,6 +702,7 @@ function startHlsDownload(bypassWarn) {
     tabId: currentTabId,
     entry: _hlsEntry,
     variantUrl: variantUrl || null,
+    audioUrl: audioUrl,
     concurrency: concurrency,
     filename: filename,
     saveAs: _settings.saveAs,

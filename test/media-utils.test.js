@@ -1,0 +1,48 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  classifyMedia, isSegmentUrl, isExtractorOwned, dedupKey, resolveKind, upgradedKind,
+} from '../background/media-utils.js';
+
+test('classifyMedia by content type and extension', () => {
+  assert.equal(classifyMedia('https://x.com/a', 'video/mp4'), 'progressive');
+  assert.equal(classifyMedia('https://x.com/a.webm?x=1', null), 'progressive');
+  assert.equal(classifyMedia('https://x.com/a', 'application/vnd.apple.mpegurl'), 'hls');
+  assert.equal(classifyMedia('https://x.com/a.m3u8?token=1', null), 'hls');
+  assert.equal(classifyMedia('https://x.com/a.mpd', null), 'dash');
+  assert.equal(classifyMedia('https://x.com/a.html', 'text/html'), null);
+});
+
+test('classifyMedia: playlist type beats a misleading .mp4 path', () => {
+  assert.equal(classifyMedia('https://x.com/stream.mp4', 'application/x-mpegurl'), 'hls');
+});
+
+test('isSegmentUrl / isExtractorOwned', () => {
+  assert.equal(isSegmentUrl('https://x.com/seg_001.ts?sig=1'), true);
+  assert.equal(isSegmentUrl('https://x.com/chunk.m4s'), true);
+  assert.equal(isSegmentUrl('https://x.com/movie.mp4'), false);
+  assert.equal(isExtractorOwned('https://rr3---sn-abc.googlevideo.com/videoplayback?itag=22'), true);
+  assert.equal(isExtractorOwned('https://example.com/videoplayback'), false);
+});
+
+test('dedupKey strips range/counter params and fragment, keeps the rest', () => {
+  const a = dedupKey('https://cdn.x.com/v.mp4?id=7&range=0-1000&rn=1#t=5');
+  const b = dedupKey('https://cdn.x.com/v.mp4?id=7&range=1001-2000&rn=2');
+  assert.equal(a, b);
+  assert.equal(a, 'https://cdn.x.com/v.mp4?id=7');
+  assert.notEqual(dedupKey('https://cdn.x.com/v.mp4?id=7'), dedupKey('https://cdn.x.com/v.mp4?id=8'));
+  assert.equal(dedupKey('not a url'), 'not a url');
+});
+
+test('resolveKind reclassifies DOM "progressive" playlists, keeps explicit kinds', () => {
+  assert.equal(resolveKind({ url: 'https://x.com/live.m3u8', kind: 'progressive' }), 'hls');
+  assert.equal(resolveKind({ url: 'https://x.com/a.mpd' }), 'dash');
+  assert.equal(resolveKind({ url: 'https://x.com/unknown' }), 'progressive');
+  assert.equal(resolveKind({ url: 'youtube://ciphered/x/1', kind: 'ciphered' }), 'ciphered');
+});
+
+test('upgradedKind only upgrades progressive → specific', () => {
+  assert.equal(upgradedKind({ kind: 'progressive' }, { kind: 'hls' }), 'hls');
+  assert.equal(upgradedKind({ kind: 'hls' }, { kind: 'progressive' }), null);
+  assert.equal(upgradedKind({ kind: 'hls' }, { kind: 'hls' }), null);
+});

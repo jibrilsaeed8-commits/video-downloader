@@ -1,0 +1,110 @@
+/**
+ * media-utils.js — pure helpers shared by the service worker (and unit tests).
+ * No chrome.* APIs here.
+ */
+
+const PROGRESSIVE_CT = /^(video\/mp4|video\/webm|video\/quicktime|video\/x-matroska)/i;
+const HLS_CT = /^(application\/vnd\.apple\.mpegurl|application\/x-mpegurl|audio\/mpegurl)/i;
+const DASH_CT = /^application\/dash\+xml/i;
+
+const PROGRESSIVE_EXT = /\.(mp4|webm|mov|mkv|m4v)(\?|#|$)/i;
+const HLS_EXT = /\.m3u8(\?|#|$)/i;
+const DASH_EXT = /\.mpd(\?|#|$)/i;
+export const SEGMENT_EXT = /\.(ts|m4s|aac|cmfa|cmfv)$/i;
+
+/**
+ * Query params that only select a byte range / request counter of one stream.
+ * Stripping them makes chunked fetches of the same file dedup to one entry.
+ */
+const RANGE_PARAMS = new Set([
+  'range', 'rn', 'rbuf', 'bytestart', 'byteend', 'byte_start', 'byte_end',
+]);
+
+function pathOf(url) {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Classify a URL + content-type into a media kind.
+ * Playlists are checked before progressive so an `.m3u8` served with a
+ * generic type is never treated as a direct file.
+ * @param {string} url
+ * @param {string|null} contentType  base type, no params
+ * @returns {'progressive'|'hls'|'dash'|null}
+ */
+export function classifyMedia(url, contentType) {
+  const pathname = pathOf(url);
+  const ct = contentType || '';
+
+  if (HLS_CT.test(ct) || HLS_EXT.test(pathname)) return 'hls';
+  if (DASH_CT.test(ct) || DASH_EXT.test(pathname)) return 'dash';
+  if (PROGRESSIVE_CT.test(ct) || PROGRESSIVE_EXT.test(pathname)) return 'progressive';
+  return null;
+}
+
+/** True for HLS/DASH segment chunks, which are noise in the capture list. */
+export function isSegmentUrl(url) {
+  return SEGMENT_EXT.test(pathOf(url));
+}
+
+/**
+ * True for URLs that a site extractor already covers better than the sniffer
+ * (YouTube's googlevideo chunk requests).
+ */
+export function isExtractorOwned(url) {
+  try {
+    const u = new URL(url);
+    return /(^|\.)googlevideo\.com$/i.test(u.hostname) && u.pathname === '/videoplayback';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Normalised key for deduplication: the URL without range/counter params
+ * and without a fragment.
+ * @param {string} url
+ * @returns {string}
+ */
+export function dedupKey(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  for (const name of [...u.searchParams.keys()]) {
+    if (RANGE_PARAMS.has(name.toLowerCase())) u.searchParams.delete(name);
+  }
+  u.hash = '';
+  return u.href;
+}
+
+/** Kinds ordered by how specific they are; a capture may upgrade, never downgrade. */
+const KIND_RANK = { progressive: 0, dash: 1, hls: 1, ciphered: 1 };
+
+/**
+ * Decide the kind for a DOM/extractor-supplied entry. DOM scans don't know the
+ * content type, so they report 'progressive'; reclassify by URL.
+ * @param {object} partial  entry fields from a content script
+ * @returns {string}
+ */
+export function resolveKind(partial) {
+  const claimed = partial.kind || 'progressive';
+  if (claimed !== 'progressive') return claimed;
+  return classifyMedia(partial.url, partial.contentType || null) || 'progressive';
+}
+
+/**
+ * If `incoming` describes the same stream as `existing` with a more specific
+ * kind, return the upgraded kind; otherwise null.
+ */
+export function upgradedKind(existing, incoming) {
+  const a = KIND_RANK[existing.kind] ?? 0;
+  const b = KIND_RANK[incoming.kind] ?? 0;
+  return b > a ? incoming.kind : null;
+}

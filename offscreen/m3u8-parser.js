@@ -70,7 +70,9 @@ function variantName(attrs) {
  * Parse an M3U8 playlist text.
  *
  * Returns one of:
- *   { kind: 'master', variants: Array<{url, bandwidth, resolution, codecs, name}> }
+ *   { kind: 'master', variants: Array<{url, bandwidth, resolution, codecs, name, audioUrl}> }
+ *     audioUrl — separate audio rendition (EXT-X-MEDIA TYPE=AUDIO) for the
+ *     variant's AUDIO group, or null when audio is muxed into the variant.
  *   { kind: 'media', segments: Array<{url, duration, byteRange?, init?}>,
  *     totalDuration: number, targetDuration: number, encrypted: boolean }
  *
@@ -98,9 +100,23 @@ export function parseM3U8(text, baseUrl) {
   if (isMaster) {
     // ---- Master playlist ----
     var pendingVariant = null;
+    /** GROUP-ID → Array<{uri, isDefault}> for TYPE=AUDIO renditions */
+    var audioGroups = {};
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
       if (!line || line === '#EXTM3U') continue;
+
+      if (line.startsWith('#EXT-X-MEDIA:')) {
+        var media = parseAttrs(line.slice('#EXT-X-MEDIA:'.length));
+        if (media['TYPE'] === 'AUDIO' && media['GROUP-ID']) {
+          var g = audioGroups[media['GROUP-ID']] || (audioGroups[media['GROUP-ID']] = []);
+          g.push({
+            uri: media['URI'] ? resolveUrl(media['URI'], baseUrl) : null,
+            isDefault: media['DEFAULT'] === 'YES',
+          });
+        }
+        continue;
+      }
 
       if (line.startsWith('#EXT-X-STREAM-INF:')) {
         var attrStr = line.slice('#EXT-X-STREAM-INF:'.length);
@@ -116,11 +132,26 @@ export function parseM3U8(text, baseUrl) {
           resolution: pendingVariant['RESOLUTION'] || null,
           codecs: pendingVariant['CODECS'] || null,
           name: variantName(pendingVariant),
+          audioGroup: pendingVariant['AUDIO'] || null,
         });
         pendingVariant = null;
         continue;
       }
     }
+
+    // Attach the audio rendition for each variant's AUDIO group: the DEFAULT
+    // one, else the first that has a URI. A rendition without a URI means the
+    // audio is already inside the variant stream.
+    variants.forEach(function(v) {
+      var group = v.audioGroup ? audioGroups[v.audioGroup] : null;
+      var pick = null;
+      if (group && group.length) {
+        pick = group.find(function(r) { return r.isDefault && r.uri; }) ||
+               group.find(function(r) { return r.uri; }) || null;
+      }
+      v.audioUrl = pick && pick.uri !== v.url ? pick.uri : null;
+      delete v.audioGroup;
+    });
 
     // Sort descending by bandwidth
     variants.sort(function(a, b) { return b.bandwidth - a.bandwidth; });
@@ -132,7 +163,7 @@ export function parseM3U8(text, baseUrl) {
   var pendingDuration = null;
   var pendingByteRange = null;
   var byteRangeOffset = 0; // running offset for relative byte-ranges
-  var hasMap = false;
+  var lastMapKey = null; // skip repeats of the same init segment
 
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
@@ -155,8 +186,17 @@ export function parseM3U8(text, baseUrl) {
       var mapAttrs = parseAttrs(line.slice('#EXT-X-MAP:'.length));
       if (mapAttrs['URI']) {
         var mapUrl = resolveUrl(mapAttrs['URI'], baseUrl);
-        segments.push({ init: true, url: mapUrl });
-        hasMap = true;
+        var initSeg = { init: true, url: mapUrl };
+        if (mapAttrs['BYTERANGE']) {
+          var mbr = mapAttrs['BYTERANGE'].split('@');
+          var mlen = parseInt(mbr[0], 10);
+          if (!isNaN(mlen)) {
+            initSeg.byteRange = { offset: mbr.length > 1 ? parseInt(mbr[1], 10) || 0 : 0, length: mlen };
+          }
+        }
+        var mapKey = mapUrl + '|' + (mapAttrs['BYTERANGE'] || '');
+        if (mapKey !== lastMapKey) segments.push(initSeg);
+        lastMapKey = mapKey;
       }
       continue;
     }

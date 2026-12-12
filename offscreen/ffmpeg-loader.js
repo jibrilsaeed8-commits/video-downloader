@@ -41,7 +41,16 @@ export async function getFFmpeg() {
     const wasmURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.wasm');
     const workerURL = chrome.runtime.getURL('vendor/ffmpeg/ffmpeg-core.worker.js');
 
-    await ffmpeg.load({ coreURL, wasmURL, workerURL });
+    // The single-threaded core (0.12.x) ships no separate worker file; only the
+    // multithreaded core does. Probe for it and pass workerURL only when present
+    // so load() doesn't fail trying to fetch a 404 in single-threaded builds.
+    const loadOpts = { coreURL, wasmURL };
+    try {
+      const probe = await fetch(workerURL, { method: 'HEAD' });
+      if (probe.ok) loadOpts.workerURL = workerURL;
+    } catch { /* no worker file — single-threaded build, omit workerURL */ }
+
+    await ffmpeg.load(loadOpts);
 
     _instance = ffmpeg;
     return ffmpeg;
@@ -51,31 +60,53 @@ export async function getFFmpeg() {
 }
 
 /**
- * Mux a concatenated TS byte stream into an MP4 container using ffmpeg.wasm.
- * @param {Uint8Array} tsBytes
- * @returns {Promise<Uint8Array>}
+ * Kill the ffmpeg worker (stops a running exec immediately). The next
+ * getFFmpeg() call loads a fresh instance.
  */
-export async function muxTsToMp4(tsBytes) {
-  const ffmpeg = await getFFmpeg();
-
-  await ffmpeg.writeFile('input.ts', tsBytes);
-
-  let data;
-  try {
-    await ffmpeg.exec([
-      '-i', 'input.ts',
-      '-c', 'copy',
-      '-bsf:a', 'aac_adtstoasc',
-      'output.mp4',
-    ]);
-    data = await ffmpeg.readFile('output.mp4');
-  } finally {
-    // Always clean up FS entries, even on failure, so the next mux can proceed
-    try { await ffmpeg.deleteFile('input.ts'); } catch { /* ignore */ }
-    try { await ffmpeg.deleteFile('output.mp4'); } catch { /* ignore */ }
+export function terminateFFmpeg() {
+  const inst = _instance;
+  _instance = null;
+  if (inst) {
+    try { inst.terminate(); } catch { /* already gone */ }
   }
+}
 
-  // readFile returns Uint8Array or FileData — normalise to Uint8Array
+/**
+ * Run an ffmpeg command, terminating the worker if `signal` aborts mid-run
+ * (ffmpeg.exec's own signal only rejects the promise; the worker keeps going).
+ * @param {import('@ffmpeg/ffmpeg').FFmpeg} ffmpeg
+ * @param {string[]} args
+ * @param {AbortSignal} [signal]
+ */
+export async function execAbortable(ffmpeg, args, signal) {
+  if (signal && signal.aborted) throw cancelled();
+  const onAbort = () => terminateFFmpeg();
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const code = await ffmpeg.exec(args);
+    if (signal && signal.aborted) throw cancelled();
+    if (code !== 0) throw new Error('ffmpeg exited with code ' + code);
+  } catch (err) {
+    if (signal && signal.aborted) throw cancelled();
+    throw err;
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+function cancelled() {
+  const e = new Error('cancelled');
+  e.name = 'AbortError';
+  return e;
+}
+
+/** True while `inst` is still the live instance (not terminated). */
+export function isLive(inst) {
+  return inst != null && inst === _instance;
+}
+
+/** Normalise readFile output to Uint8Array. */
+export function toBytes(data) {
   if (data instanceof Uint8Array) return data;
   return new Uint8Array(data.buffer ?? data);
 }

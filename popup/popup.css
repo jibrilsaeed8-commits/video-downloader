@@ -9,6 +9,12 @@
   padding: 0;
 }
 
+/* Class rules below set display:flex on panels toggled with the `hidden`
+   attribute; without this, those rules override it and hidden panels show. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   width: 360px;
   max-height: 500px;

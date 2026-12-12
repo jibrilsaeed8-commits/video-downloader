@@ -100,34 +100,7 @@
     attributeFilter: ['src'],
   });
 
-  // ─── MAIN-world hook for HTMLMediaElement.prototype.src setter ────────────
-  const HOOK_SOURCE = `(function () {
-  try {
-    var proto = HTMLMediaElement.prototype;
-    var desc = Object.getOwnPropertyDescriptor(proto, 'src');
-    if (!desc || !desc.set) return;
-    var origSet = desc.set;
-    var origGet = desc.get;
-    Object.defineProperty(proto, 'src', {
-      set: function (value) {
-        try { window.postMessage({ source: 'vdl-hook', url: String(value) }, '*'); } catch (_) {}
-        return origSet.call(this, value);
-      },
-      get: function () { return origGet.call(this); },
-      configurable: true,
-      enumerable: true
-    });
-  } catch (e) { /* ignore */ }
-})();`;
-
-  try {
-    const script = document.createElement('script');
-    script.textContent = HOOK_SOURCE;
-    (document.documentElement || document.head).appendChild(script);
-    script.remove();
-  } catch (_) {
-    // CSP may block inline scripts — swallow silently
-  }
+  // MAIN-world src-setter hook lives in page-hook.js (manifest "world": "MAIN").
 
   // ─── Listen for MAIN-world hook messages ─────────────────────────────────
   window.addEventListener('message', function (e) {
@@ -142,5 +115,9 @@
   });
 
   // ─── Initial DOM scan ────────────────────────────────────────────────────
+  // Runs at document_start, so scan again once the DOM is parsed.
   scanDom();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scanDom, { once: true });
+  }
 })();

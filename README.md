@@ -36,15 +36,16 @@ cd video-download-extension
 
 ### 2. Download ffmpeg.wasm vendor files
 
-HLS muxing requires three files from `@ffmpeg/ffmpeg@0.12.x`. They are not committed to the repository (binary/LGPL). Place them at:
+HLS muxing requires four files from `@ffmpeg/ffmpeg@0.12.10` and `@ffmpeg/core@0.12.6`. They are not committed to the repository (binary/LGPL). Place them at:
 
 ```
+vendor/ffmpeg/ffmpeg.js
+vendor/ffmpeg/814.ffmpeg.js
 vendor/ffmpeg/ffmpeg-core.js
 vendor/ffmpeg/ffmpeg-core.wasm
-vendor/ffmpeg/ffmpeg-core.worker.js
 ```
 
-See `vendor/ffmpeg/README.md` for the exact CDN URLs and SHA-256 checksums.
+See `vendor/ffmpeg/README.md` for the exact CDN URLs and a download snippet.
 
 ### 3. Load the extension unpacked
 

@@ -1,3 +1,12 @@
+import {
+  classifyMedia,
+  isSegmentUrl,
+  isExtractorOwned,
+  dedupKey,
+  resolveKind,
+  upgradedKind,
+} from './media-utils.js';
+
 // =============================================================================
 // 1. Constants
 // =============================================================================
@@ -11,8 +20,35 @@ const DEBOUNCE_MS = 100;
 // 10. Offscreen document lifecycle
 // =============================================================================
 
-/** Set of active HLS download requestIds. */
-const hlsActiveIds = new Set();
+/**
+ * HLS jobs are persisted in chrome.storage.session as `hlsjob:<requestId>` →
+ * { filename, saveAs, downloadId?, blobUrl? } so a service-worker restart
+ * mid-download doesn't lose where to save the result or which blob to free.
+ * A job record exists from hls.start until its file is saved (or it fails).
+ */
+const JOB_PREFIX = 'hlsjob:';
+
+async function getJob(requestId) {
+  const key = JOB_PREFIX + requestId;
+  const got = await chrome.storage.session.get(key);
+  return got[key] || null;
+}
+
+function putJob(requestId, job) {
+  return chrome.storage.session.set({ [JOB_PREFIX + requestId]: job });
+}
+
+function dropJob(requestId) {
+  return chrome.storage.session.remove(JOB_PREFIX + requestId);
+}
+
+/** @returns {Promise<Array<[string, object]>>} [requestId, job] pairs */
+async function listJobs() {
+  const all = await chrome.storage.session.get(null);
+  return Object.entries(all)
+    .filter(([k]) => k.startsWith(JOB_PREFIX))
+    .map(([k, v]) => [k.slice(JOB_PREFIX.length), v]);
+}
 
 /**
  * Map of requestId → chrome.runtime.Port opened by popup for progress relay.
@@ -39,7 +75,12 @@ function relayToPort(requestId, msg) {
     try { port.postMessage(msg); } catch { /* popup closed */ }
     return;
   }
-  const buf = hlsBuffers.get(requestId) || [];
+  // Popup not connected: buffer, but keep only the latest progress update so
+  // a long download with the popup closed doesn't pile up thousands.
+  let buf = hlsBuffers.get(requestId) || [];
+  if (msg.type === 'hls.progress' && !msg.phase) {
+    buf = buf.filter((m) => !(m.type === 'hls.progress' && !m.phase));
+  }
   buf.push(msg);
   hlsBuffers.set(requestId, buf);
 }
@@ -114,15 +155,15 @@ async function _doEnsureOffscreen() {
 }
 
 /**
- * Close the offscreen document after a grace period when no downloads remain.
+ * Close the offscreen document after a grace period when no job is running
+ * and no finished blob is still waiting to be saved (blob URLs live there).
  */
 function maybeCloseOffscreen() {
-  if (hlsActiveIds.size > 0) return;
   if (_offscreenCloseTimer) clearTimeout(_offscreenCloseTimer);
   _offscreenCloseTimer = setTimeout(async () => {
     _offscreenCloseTimer = null;
-    if (hlsActiveIds.size > 0) return; // re-check
     try {
+      if ((await listJobs()).length > 0) return;
       const exists = await chrome.offscreen.hasDocument();
       if (exists) await chrome.offscreen.closeDocument();
     } catch {
@@ -137,17 +178,49 @@ function maybeCloseOffscreen() {
  * Messages that arrive before the port connects are buffered for later flush.
  */
 chrome.runtime.onMessage.addListener((message, _sender) => {
-  if (
-    message.type === 'hls.progress' ||
-    message.type === 'hls.done' ||
-    message.type === 'hls.error'
-  ) {
+  if (message.type === 'hls.progress') {
     relayToPort(message.requestId, message);
     // Do not call sendResponse — this is a fire-and-forget relay.
     return false;
   }
+  if (message.type === 'hls.finished') {
+    onJobFinished(message);
+    return false;
+  }
   return false;
 });
+
+/**
+ * The offscreen doc finished a job (its own event, so this works even if the
+ * SW was restarted while the download ran). Save the blob or report the error.
+ */
+async function onJobFinished(msg) {
+  const { requestId } = msg;
+  const fail = async (error) => {
+    if (msg.blobUrl) revokeBlob(msg.blobUrl);
+    await dropJob(requestId);
+    relayToPort(requestId, { type: 'hls.error', requestId, error });
+    schedulePortCleanup(requestId);
+    maybeCloseOffscreen();
+  };
+
+  if (!msg.ok) return fail(msg.error || 'Download failed');
+
+  const job = await getJob(requestId);
+  if (!job) return fail('Cancelled'); // cancelled after the mux finished
+
+  const dlOptions = { url: msg.blobUrl, filename: job.filename };
+  if (job.saveAs != null) dlOptions.saveAs = Boolean(job.saveAs);
+  chrome.downloads.download(dlOptions, async (downloadId) => {
+    if (chrome.runtime.lastError) {
+      await fail(chrome.runtime.lastError.message);
+      return;
+    }
+    await putJob(requestId, { ...job, downloadId, blobUrl: msg.blobUrl });
+    relayToPort(requestId, { type: 'hls.done', requestId, sizeBytes: msg.sizeBytes });
+    schedulePortCleanup(requestId);
+  });
+}
 
 /**
  * Accept long-lived ports from the popup.
@@ -172,6 +245,26 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
+function revokeBlob(blobUrl) {
+  chrome.runtime.sendMessage({ type: 'hls.revoke', blobUrl }).catch(() => {});
+}
+
+// Once the browser has finished (or given up) writing an HLS result, free the
+// blob in the offscreen doc and drop the job record.
+chrome.downloads.onChanged.addListener(async (delta) => {
+  if (!delta.state) return;
+  const st = delta.state.current;
+  if (st !== 'complete' && st !== 'interrupted') return;
+  for (const [requestId, job] of await listJobs()) {
+    if (job.downloadId === delta.id) {
+      if (job.blobUrl) revokeBlob(job.blobUrl);
+      await dropJob(requestId);
+      maybeCloseOffscreen();
+      return;
+    }
+  }
+});
+
 // =============================================================================
 // 2. State
 // =============================================================================
@@ -186,38 +279,7 @@ const debounceTimers = new Map();
 // 3. Classification helpers
 // =============================================================================
 
-const PROGRESSIVE_CT = /^(video\/mp4|video\/webm|video\/quicktime|video\/x-matroska)/i;
-const HLS_CT = /^(application\/vnd\.apple\.mpegurl|application\/x-mpegurl)/i;
-const DASH_CT = /^application\/dash\+xml/i;
-
-const PROGRESSIVE_EXT = /\.(mp4|webm|mov|mkv|m4v)(\?|#|$)/i;
-const HLS_EXT = /\.m3u8(\?|#|$)/i;
-const DASH_EXT = /\.mpd(\?|#|$)/i;
-const SEGMENT_EXT = /\.(ts|m4s|aac|cmfa|cmfv)$/i;
-
-/**
- * Classify a URL + content-type into a media kind.
- * Returns 'progressive' | 'hls' | 'dash' | null.
- * @param {string} url
- * @param {string|null} contentType
- * @returns {'progressive'|'hls'|'dash'|null}
- */
-const classifyMedia = (url, contentType) => {
-  let pathname;
-  try {
-    pathname = new URL(url).pathname;
-  } catch {
-    pathname = url;
-  }
-
-  const ct = contentType || '';
-
-  if (PROGRESSIVE_CT.test(ct) || PROGRESSIVE_EXT.test(pathname)) return 'progressive';
-  if (HLS_CT.test(ct) || HLS_EXT.test(pathname)) return 'hls';
-  if (DASH_CT.test(ct) || DASH_EXT.test(pathname)) return 'dash';
-
-  return null;
-};
+// classifyMedia, dedupKey etc. live in media-utils.js (pure, unit-tested).
 
 // =============================================================================
 // 4. Capture store ops
@@ -263,8 +325,21 @@ const addCapture = (tabId, entry) => {
   }
   const entries = captureMap.get(tabId);
 
-  // Dedup by URL
-  if (entries.some((e) => e.url === entry.url)) return;
+  // Dedup by normalised URL (range/counter params stripped). If the same
+  // stream comes back with a more specific kind (e.g. DOM said 'progressive',
+  // network says 'hls'), upgrade the stored entry instead of dropping it.
+  const key = dedupKey(entry.url);
+  const existing = entries.find((e) => dedupKey(e.url) === key);
+  if (existing) {
+    const kind = upgradedKind(existing, entry);
+    if (kind) {
+      existing.kind = kind;
+      if (entry.contentType && !existing.contentType) existing.contentType = entry.contentType;
+      updateBadge(tabId);
+      persistDebounced(tabId);
+    }
+    return;
+  }
 
   entries.push(entry);
 
@@ -330,14 +405,8 @@ chrome.webRequest.onResponseStarted.addListener(
     const kind = classifyMedia(url, ctBase);
     if (!kind) return;
 
-    // Skip HLS/DASH segment chunks to avoid noise
-    let pathname;
-    try {
-      pathname = new URL(url).pathname;
-    } catch {
-      pathname = url;
-    }
-    if (SEGMENT_EXT.test(pathname)) return;
+    // Skip HLS/DASH segment chunks and extractor-owned chunk URLs (noise)
+    if (isSegmentUrl(url) || isExtractorOwned(url)) return;
 
     /** @type {object} MediaEntry */
     const entry = {
@@ -347,13 +416,21 @@ chrome.webRequest.onResponseStarted.addListener(
       contentType: contentType || null,
       contentLength,
       foundAt: Date.now(),
-      pageUrl: null,   // network layer doesn't expose initiator page reliably
+      pageUrl: null,
       pageTitle: null,
       source: 'network',
       extractor: false,
     };
 
-    addCapture(tabId, entry);
+    // Label with the tab's title/URL so downloads get a meaningful filename
+    // instead of "master.mp4" / "index.mp4".
+    chrome.tabs.get(tabId)
+      .then((tab) => {
+        entry.pageUrl = tab.url || null;
+        entry.pageTitle = tab.title || null;
+      })
+      .catch(() => { /* tab gone or prerender — keep nulls */ })
+      .finally(() => addCapture(tabId, entry));
   },
   { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] },
   ['responseHeaders'],
@@ -378,6 +455,20 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId === 0) {
     clearTab(details.tabId);
   }
+});
+
+// SPA navigation (pushState): network/DOM captures may still be valid, but
+// site-extractor entries describe the previous video — drop just those.
+// The extractor re-emits for the new page.
+chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
+  if (details.frameId !== 0) return;
+  const entries = captureMap.get(details.tabId);
+  if (!entries || entries.length === 0) return;
+  const kept = entries.filter((e) => !e.extractor);
+  if (kept.length === entries.length) return;
+  captureMap.set(details.tabId, kept);
+  updateBadge(details.tabId);
+  persistDebounced(details.tabId);
 });
 
 // =============================================================================
@@ -425,7 +516,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const entry = {
       id: partial.id || crypto.randomUUID(),
       url: partial.url || '',
-      kind: partial.kind || 'progressive',
+      kind: resolveKind(partial),
       contentType: partial.contentType != null ? partial.contentType : null,
       contentLength: partial.contentLength != null ? partial.contentLength : null,
       foundAt: partial.foundAt || Date.now(),
@@ -454,53 +545,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (type === 'hls.start') {
     (async () => {
       try {
-        await ensureOffscreen();
-        const { variantUrl, concurrency, filename, saveAs } = message;
-        const entry = message.entry;
-        const requestId = crypto.randomUUID();
+        const { variantUrl, audioUrl, concurrency, filename, saveAs } = message;
+        const entry = message.entry || {};
         const mediaUrl = variantUrl || entry.url;
+        if (typeof mediaUrl !== 'string' || !mediaUrl) throw new Error('no playlist URL');
 
-        hlsActiveIds.add(requestId);
+        await ensureOffscreen();
+        const requestId = crypto.randomUUID();
+        await putJob(requestId, { filename, saveAs: saveAs != null ? Boolean(saveAs) : null });
 
-        // Kick off the download in the background — do not await here so that
-        // sendResponse is called immediately with the requestId.
-        chrome.runtime.sendMessage({
+        // Offscreen replies at once; the result comes later as hls.finished.
+        const reply = await chrome.runtime.sendMessage({
           type: 'hls.download',
           requestId,
           mediaPlaylistUrl: mediaUrl,
+          audioPlaylistUrl: typeof audioUrl === 'string' ? audioUrl : null,
           concurrency: concurrency || 4,
-        })
-          .then((result) => {
-            hlsActiveIds.delete(requestId);
-            maybeCloseOffscreen();
-            if (!result || !result.ok) {
-              const errMsg = (result && result.error) || 'Download failed';
-              relayToPort(requestId, { type: 'hls.error', requestId, error: errMsg });
-              schedulePortCleanup(requestId);
-              return;
-            }
-            // Trigger browser download from the blob URL
-            const dlOptions = { url: result.blobUrl, filename };
-            if (saveAs != null) dlOptions.saveAs = Boolean(saveAs);
-            chrome.downloads.download(dlOptions, () => {
-              if (chrome.runtime.lastError) {
-                relayToPort(requestId, { type: 'hls.error', requestId, error: chrome.runtime.lastError.message });
-              } else {
-                relayToPort(requestId, { type: 'hls.done', requestId, sizeBytes: result.sizeBytes });
-              }
-              schedulePortCleanup(requestId);
-            });
-          })
-          .catch((err) => {
-            hlsActiveIds.delete(requestId);
-            maybeCloseOffscreen();
-            relayToPort(requestId, { type: 'hls.error', requestId, error: String(err) });
-            schedulePortCleanup(requestId);
-          });
-
+        });
+        if (!reply || !reply.ok) {
+          await dropJob(requestId);
+          throw new Error((reply && reply.error) || 'offscreen did not start the job');
+        }
         sendResponse({ ok: true, requestId });
       } catch (err) {
-        sendResponse({ ok: false, error: String(err) });
+        sendResponse({ ok: false, error: String(err && err.message || err) });
       }
     })();
     return true;  // async response
@@ -510,8 +578,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (type === 'hls.cancel') {
     const { requestId } = message;
     chrome.runtime.sendMessage({ type: 'hls.cancel', requestId }).catch(() => {});
-    hlsActiveIds.delete(requestId);
-    maybeCloseOffscreen();
+    // Dropping the record also covers a cancel that lands after the mux
+    // finished but before the file was saved (onJobFinished finds no job).
+    dropJob(requestId).finally(maybeCloseOffscreen);
     sendResponse({ ok: true });
     return false;
   }
@@ -542,7 +611,12 @@ const restoreFromSession = async () => {
     if (isNaN(tabId)) continue;
     if (!Array.isArray(value) || value.length === 0) continue;
 
-    captureMap.set(tabId, value);
+    // Merge rather than overwrite: captures that arrived during the async
+    // storage read (right after SW wake-up) must not be lost.
+    const live = captureMap.get(tabId) || [];
+    const liveKeys = new Set(live.map((e) => dedupKey(e.url)));
+    const merged = value.filter((e) => !liveKeys.has(dedupKey(e.url))).concat(live);
+    captureMap.set(tabId, merged.slice(-FIFO_CAP));
 
     // Restore badge (best-effort — tab may be gone)
     try {

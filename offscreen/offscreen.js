@@ -3,26 +3,30 @@
  *
  * Handles messages from the service worker:
  *   hls.probe      — fetch + parse playlist, return kind/variants/encrypted
- *   hls.download   — download segments, mux to MP4, return blob URL
- *   hls.cancel     — abort an in-progress download
+ *   hls.download   — start a job; replies at once with {ok, started}. The
+ *                    result arrives later as a separate `hls.finished` message
+ *                    so no long-lived reply channel depends on the SW staying
+ *                    alive for the whole download.
+ *   hls.cancel     — abort an in-progress job (fetch or mux phase)
+ *   hls.revoke     — release a finished blob URL once the browser saved it
+ *
+ * Sends to the service worker:
+ *   hls.progress   — {requestId, done, total, bytes} | {requestId, phase}
+ *   hls.finished   — {requestId, ok, blobUrl?, sizeBytes?, error?, cancelled?}
  */
 
 'use strict';
 
 import { parseM3U8 } from './m3u8-parser.js';
-import { HlsDownload } from './hls-downloader.js';
-import { muxTsToMp4 } from './ffmpeg-loader.js';
+import { fetchMediaPlaylist, downloadSegments, isAbort } from './hls-downloader.js';
+import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 
 /** @type {Map<string, AbortController>} requestId → controller */
 const activeDownloads = new Map();
 
-/**
- * Handle incoming messages. Returns true when the response is async.
- */
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const { type } = message;
 
-  // ----------------------------------------------------------------
   if (type === 'hls.probe') {
     handleProbe(message.url)
       .then((result) => sendResponse({ ok: true, ...result }))
@@ -30,22 +34,42 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true; // async
   }
 
-  // ----------------------------------------------------------------
   if (type === 'hls.download') {
-    const { requestId, mediaPlaylistUrl, concurrency } = message;
-    handleDownload(requestId, mediaPlaylistUrl, concurrency)
-      .then((result) => sendResponse({ ok: true, ...result }))
-      .catch((err) => sendResponse({ ok: false, error: err.message }));
-    return true; // async
+    const { requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency } = message;
+    if (activeDownloads.has(requestId)) {
+      sendResponse({ ok: false, error: 'duplicate requestId' });
+      return false;
+    }
+    const ctrl = new AbortController();
+    activeDownloads.set(requestId, ctrl);
+
+    runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal)
+      .then((result) => finished({ requestId, ok: true, ...result }))
+      .catch((err) => {
+        const cancelled = isAbort(err) || ctrl.signal.aborted;
+        finished({
+          requestId,
+          ok: false,
+          cancelled,
+          error: cancelled ? 'Cancelled' : (err && err.message) || String(err),
+        });
+      })
+      .finally(() => activeDownloads.delete(requestId));
+
+    sendResponse({ ok: true, started: true });
+    return false;
   }
 
-  // ----------------------------------------------------------------
   if (type === 'hls.cancel') {
-    const { requestId } = message;
-    const ctrl = activeDownloads.get(requestId);
-    if (ctrl) {
-      ctrl.abort();
-      activeDownloads.delete(requestId);
+    const ctrl = activeDownloads.get(message.requestId);
+    if (ctrl) ctrl.abort();
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (type === 'hls.revoke') {
+    if (typeof message.blobUrl === 'string' && message.blobUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(message.blobUrl);
     }
     sendResponse({ ok: true });
     return false;
@@ -53,6 +77,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   return false;
 });
+
+function finished(msg) {
+  chrome.runtime.sendMessage({ type: 'hls.finished', ...msg }).catch(() => {
+    // SW unreachable: nobody can save this blob, so free it.
+    if (msg.blobUrl) URL.revokeObjectURL(msg.blobUrl);
+  });
+}
 
 // ============================================================
 // hls.probe
@@ -81,55 +112,100 @@ async function handleProbe(url) {
 }
 
 // ============================================================
-// hls.download
+// hls.download job
 // ============================================================
 
 /**
- * Download all segments and mux to MP4.
- * Streams progress back via sendMessage.
+ * Download the video (and optional separate audio) playlist and mux to MP4.
+ *
+ * Memory: each segment is written straight into ffmpeg's virtual FS as it
+ * arrives (writeFile transfers the buffer, so JS keeps no copy). ffmpeg reads
+ * the parts through the `concat:` protocol, which is a byte-level join, so
+ * it works for both MPEG-TS and fMP4 (init segment first). Inputs are deleted
+ * before the output is read back.
+ *
  * @param {string} requestId
- * @param {string} mediaPlaylistUrl
+ * @param {string} videoUrl
+ * @param {string|null} audioUrl
  * @param {number} concurrency
+ * @param {AbortSignal} signal
  * @returns {Promise<{blobUrl: string, sizeBytes: number}>}
  */
-async function handleDownload(requestId, mediaPlaylistUrl, concurrency) {
-  const ctrl = new AbortController();
-  activeDownloads.set(requestId, ctrl);
+async function runJob(requestId, videoUrl, audioUrl, concurrency, signal) {
+  const progress = (extra) => {
+    chrome.runtime.sendMessage({ type: 'hls.progress', requestId, ...extra })
+      .catch(() => { /* SW asleep / popup closed */ });
+  };
 
-  let tsBytes;
-  try {
-    const dl = new HlsDownload({
-      playlistUrl: mediaPlaylistUrl,
-      concurrency: concurrency || 4,
-      signal: ctrl.signal,
-      onProgress: ({ done, total, bytes }) => {
-        // Best-effort — fire-and-forget; SW relays to popup
-        chrome.runtime.sendMessage({
-          type: 'hls.progress',
-          requestId,
-          done,
-          total,
-          bytes,
-        }).catch(() => { /* popup may be closed */ });
-      },
-    });
+  // Load ffmpeg first: fail fast if vendor files are missing, before
+  // spending minutes downloading.
+  const ffmpeg = await getFFmpeg();
+  if (signal.aborted) throw new Error('cancelled');
 
-    tsBytes = await dl.start();
-  } finally {
-    activeDownloads.delete(requestId);
+  const tag = 'j' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  const tracks = [{ name: 'v', url: videoUrl }];
+  if (audioUrl) tracks.push({ name: 'a', url: audioUrl });
+
+  for (const t of tracks) {
+    t.segments = (await fetchMediaPlaylist(t.url, signal)).segments;
+    if (t.segments.length === 0) throw new Error('Playlist has no segments');
+    t.files = t.segments.map((_, i) => tag + '_' + t.name + '_' + String(i).padStart(5, '0'));
   }
 
-  // Signal muxing phase
-  chrome.runtime.sendMessage({
-    type: 'hls.progress',
-    requestId,
-    phase: 'muxing',
-  }).catch(() => {});
+  const total = tracks.reduce((n, t) => n + t.segments.length, 0);
+  const written = new Set();
+  const outFile = tag + '_out.mp4';
+  let done = 0;
+  let bytes = 0;
 
-  const mp4Bytes = await muxTsToMp4(tsBytes);
+  try {
+    for (const t of tracks) {
+      await downloadSegments({
+        segments: t.segments,
+        concurrency: concurrency || 4,
+        signal,
+        onSegment: async (idx, data) => {
+          await ffmpeg.writeFile(t.files[idx], data);
+          written.add(t.files[idx]);
+        },
+        onFetched: (n) => {
+          done++;
+          bytes += n;
+          progress({ done, total, bytes });
+        },
+      });
+    }
 
-  const blob = new Blob([mp4Bytes], { type: 'video/mp4' });
-  const blobUrl = URL.createObjectURL(blob);
+    progress({ phase: 'muxing' });
 
-  return { blobUrl, sizeBytes: mp4Bytes.byteLength };
+    const args = [];
+    for (const t of tracks) args.push('-i', 'concat:' + t.files.join('|'));
+    if (tracks.length > 1) args.push('-map', '0:v:0?', '-map', '1:a:0');
+    args.push('-c', 'copy', '-bsf:a', 'aac_adtstoasc', outFile);
+
+    await execAbortable(ffmpeg, args, signal);
+
+    // Free inputs before reading the output back (lower peak memory).
+    await deleteAll(ffmpeg, written);
+    const out = toBytes(await ffmpeg.readFile(outFile));
+    try { await ffmpeg.deleteFile(outFile); } catch { /* ignore */ }
+    if (signal.aborted) throw new Error('cancelled');
+
+    const blobUrl = URL.createObjectURL(new Blob([out], { type: 'video/mp4' }));
+    return { blobUrl, sizeBytes: out.byteLength };
+  } finally {
+    // On failure/cancel, clean up whatever reached the FS — unless the
+    // worker was terminated, in which case its FS is already gone.
+    if (isLive(ffmpeg)) {
+      await deleteAll(ffmpeg, written);
+      try { await ffmpeg.deleteFile(outFile); } catch { /* not created */ }
+    }
+  }
+}
+
+async function deleteAll(ffmpeg, names) {
+  for (const name of names) {
+    try { await ffmpeg.deleteFile(name); } catch { /* ignore */ }
+  }
+  names.clear();
 }

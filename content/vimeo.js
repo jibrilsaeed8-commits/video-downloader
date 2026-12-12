@@ -141,29 +141,10 @@
     return true;
   }
 
-  // ─── Strategy 2: postMessage bridge to MAIN world ─────────────────────────
-
-  var _bridgeDone = false;
+  // ─── Strategy 2: ask the MAIN-world bridge (vimeo-main.js) ────────────────
 
   function tryPostMessageBridge() {
-    if (_bridgeDone) return;
-    _bridgeDone = true;
-
-    var BRIDGE_SOURCE = '(function(){' +
-      'try{' +
-      'var c=window.playerConfig||null;' +
-      'window.postMessage({source:"vdl-vimeo",config:c},"*");' +
-      '}catch(e){}' +
-      '})();';
-
-    try {
-      var s = document.createElement('script');
-      s.textContent = BRIDGE_SOURCE;
-      (document.documentElement || document.head).appendChild(s);
-      s.remove();
-    } catch (_) {
-      // CSP blocked — give up
-    }
+    window.postMessage({ source: 'vdl-vimeo-req' }, '*');
   }
 
   window.addEventListener('message', function (e) {
@@ -209,7 +190,6 @@
   // ─── SPA awareness ────────────────────────────────────────────────────────
 
   window.addEventListener('popstate', function () {
-    _bridgeDone = false;
     runExtraction();
   });
 
@@ -219,11 +199,11 @@
     var t = document.title;
     if (t !== lastTitle) {
       lastTitle = t;
-      _bridgeDone = false;
       runExtraction();
     }
   });
-  titleObserver.observe(document.documentElement, {
+  var titleEl = document.querySelector('title');
+  titleObserver.observe(titleEl || document.head || document.documentElement, {
     subtree: true,
     childList: true,
     characterData: true,

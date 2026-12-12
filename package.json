@@ -1,0 +1,9 @@
+{
+  "name": "video-download-extension",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only manifest for unit tests; the extension itself has no npm dependencies.",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
+}

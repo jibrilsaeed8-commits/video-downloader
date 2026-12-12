@@ -4,3 +4,4 @@ node_modules/
 Thumbs.db
 vendor/ffmpeg/*
 !vendor/ffmpeg/README.md
+.superpowers/

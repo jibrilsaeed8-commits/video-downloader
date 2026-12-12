@@ -22,17 +22,6 @@
     }
   }
 
-  function extractFromScripts(regex, group) {
-    if (group == null) group = 1;
-    var scripts = document.querySelectorAll('script');
-    for (var i = 0; i < scripts.length; i++) {
-      var text = scripts[i].textContent || '';
-      var m = regex.exec(text);
-      if (m && m[group]) return m[group];
-    }
-    return null;
-  }
-
   function extractBalancedJson(text, startIdx) {
     if (text[startIdx] !== '{') return null;
     var depth = 0;
@@ -86,14 +75,44 @@
 
   // ─── Process streamingData ────────────────────────────────────────────────
 
+  /** videoId of the page we're on, or null on non-watch pages (shorts, embeds…). */
+  function currentVideoId() {
+    try {
+      var v = new URL(location.href).searchParams.get('v');
+      if (v) return v;
+      var m = location.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{6,})/);
+      return m ? m[1] : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** "1080p · video only", "audio only", "720p" (muxed) */
+  function formatLabel(fmt, muxed) {
+    var mime = (fmt.mimeType || '').split(';')[0];
+    var isAudio = mime.indexOf('audio/') === 0;
+    if (muxed) return fmt.qualityLabel || 'video';
+    if (isAudio) {
+      var kbps = fmt.bitrate ? ' ' + Math.round(fmt.bitrate / 1000) + 'kbps' : '';
+      return 'audio only' + kbps;
+    }
+    return (fmt.qualityLabel || 'video') + ' · video only (no sound)';
+  }
+
   function processPlayerResponse(pr) {
     if (!pr) return;
 
     var videoDetails = pr.videoDetails || {};
     var videoId = videoDetails.videoId || '';
-    var streamingData = pr.streamingData;
 
+    // Ignore a stale response for a different video than the one in the URL.
+    var expected = currentVideoId();
+    if (expected && videoId && videoId !== expected) return;
+
+    var streamingData = pr.streamingData;
     if (!streamingData) return; // member-only / age-restricted / paywalled
+
+    var baseTitle = videoDetails.title || document.title;
 
     // Live HLS
     if (streamingData.hlsManifestUrl) {
@@ -101,73 +120,63 @@
         url: streamingData.hlsManifestUrl,
         kind: 'hls',
         source: 'youtube',
-        pageTitle: document.title + ' - HLS (live)',
+        pageTitle: baseTitle + ' - HLS (live)',
       });
     }
 
-    // Muxed + adaptive formats
-    var allFormats = [];
-    if (Array.isArray(streamingData.formats)) {
-      allFormats = allFormats.concat(streamingData.formats);
-    }
-    if (Array.isArray(streamingData.adaptiveFormats)) {
-      allFormats = allFormats.concat(streamingData.adaptiveFormats);
-    }
-
-    allFormats.forEach(function (fmt) {
+    function emit(fmt, muxed) {
       if (!fmt) return;
-
       var itag = fmt.itag || '';
-      var qualityLabel = fmt.qualityLabel || '';
-      var mimeType = (fmt.mimeType || '').split(';')[0];
+      var label = formatLabel(fmt, muxed);
 
       if (fmt.url) {
         // Clear URL — directly downloadable (no cipher)
-        var title = document.title + ' - ' +
-          (qualityLabel || 'audio') +
-          ' (itag ' + itag + ')';
         sendEntry({
           url: fmt.url,
           kind: 'progressive',
+          contentType: (fmt.mimeType || '').split(';')[0] || null,
+          contentLength: fmt.contentLength ? parseInt(fmt.contentLength, 10) : null,
           source: 'youtube',
-          pageTitle: title,
+          pageTitle: baseTitle + ' - ' + label + ' (itag ' + itag + ')',
         });
       } else if (fmt.signatureCipher || fmt.cipher) {
         // Ciphered stream — cannot be downloaded without running the JS player
-        var cipherUrl = 'youtube://ciphered/' + videoId + '/' + itag;
-        var cipherTitle = 'YouTube ciphered stream — itag ' + itag +
-          (qualityLabel ? ' ' + qualityLabel : '');
         sendEntry({
-          url: cipherUrl,
+          url: 'youtube://ciphered/' + videoId + '/' + itag,
           kind: 'ciphered',
           source: 'youtube',
-          pageTitle: cipherTitle,
+          pageTitle: 'YouTube ciphered stream — itag ' + itag + ' ' + label,
           note: 'YouTube ciphered streams require running their JS player\'s ' +
             'signature decipher. Use yt-dlp from the command line for these.',
         });
       }
       // formats with neither url nor cipher (e.g. DRM-only) are silently skipped
-    });
-  }
+    }
 
-  // ─── Main extraction entry point ──────────────────────────────────────────
-
-  function runExtraction() {
-    try {
-      var pr = readPlayerResponse();
-      processPlayerResponse(pr);
-    } catch (_) {
-      // Any parsing failure — swallow silently
+    if (Array.isArray(streamingData.formats)) {
+      streamingData.formats.forEach(function (f) { emit(f, true); });
+    }
+    if (Array.isArray(streamingData.adaptiveFormats)) {
+      streamingData.adaptiveFormats.forEach(function (f) { emit(f, false); });
     }
   }
 
-  // ─── SPA awareness: YouTube fires yt-navigate-finish on navigation ─────────
+  // ─── Live player response from the MAIN-world bridge (youtube-main.js) ─────
+  // The bridge posts on load, on every SPA navigation, and on request.
 
-  document.addEventListener('yt-navigate-finish', function () {
-    runExtraction();
+  window.addEventListener('message', function (e) {
+    if (e.source !== window || !e.data || e.data.source !== 'vdl-yt') return;
+    try {
+      processPlayerResponse(e.data.playerResponse);
+    } catch (_) { /* swallow */ }
   });
 
   // ─── Initial run ──────────────────────────────────────────────────────────
+  // Inline script first (works even if the bridge loaded late), then ask the
+  // bridge. processPlayerResponse drops it if the inline data is stale.
 
-  runExtraction();
+  try {
+    processPlayerResponse(readPlayerResponse());
+  } catch (_) { /* swallow */ }
+  window.postMessage({ source: 'vdl-yt-req' }, '*');
 })();
