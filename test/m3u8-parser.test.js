@@ -93,3 +93,37 @@ test('CRLF line endings parse the same', () => {
   assert.equal(r.segments.length, 1);
   assert.equal(r.segments[0].url, 'https://cdn.example.com/v/a.ts');
 });
+
+test('media: live when #EXT-X-ENDLIST is missing', () => {
+  assert.equal(parseM3U8('#EXTM3U\n#EXTINF:4,\na.ts', BASE).live, true);
+  assert.equal(parseM3U8('#EXTM3U\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST', BASE).live, false);
+});
+
+test('master: audioOnly lists audio renditions with URIs', () => {
+  const r = parseM3U8([
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",DEFAULT=YES,URI="en.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Muxed"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO="a"',
+    'v.m3u8',
+  ].join('\n'), BASE);
+  assert.deepEqual(r.audioOnly, [{ url: 'https://cdn.example.com/v/en.m3u8', name: 'English' }]);
+});
+
+test('master: variant width/height/hasAudio', () => {
+  const r = parseM3U8([
+    '#EXTM3U',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3000,RESOLUTION=1280x720,CODECS="avc1.4d401f"',
+    'silent.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=640x360,CODECS="avc1.4d401f,mp4a.40.2"',
+    'muxed.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=1000',
+    'nocodecs.m3u8',
+  ].join('\n'), BASE);
+  const by = Object.fromEntries(r.variants.map((v) => [v.url.split('/').pop(), v]));
+  assert.equal(by['silent.m3u8'].hasAudio, false);
+  assert.equal(by['silent.m3u8'].width, 1280);
+  assert.equal(by['silent.m3u8'].height, 720);
+  assert.equal(by['muxed.m3u8'].hasAudio, true);
+  assert.equal(by['nocodecs.m3u8'].hasAudio, true);
+});

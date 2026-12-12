@@ -74,7 +74,7 @@ function variantName(attrs) {
  *     audioUrl — separate audio rendition (EXT-X-MEDIA TYPE=AUDIO) for the
  *     variant's AUDIO group, or null when audio is muxed into the variant.
  *   { kind: 'media', segments: Array<{url, duration, byteRange?, init?}>,
- *     totalDuration: number, targetDuration: number, encrypted: boolean }
+ *     totalDuration: number, targetDuration: number, encrypted: boolean, live: boolean }
  *
  * @param {string} text       — raw playlist text
  * @param {string} baseUrl    — used to resolve relative URIs
@@ -113,6 +113,7 @@ export function parseM3U8(text, baseUrl) {
           g.push({
             uri: media['URI'] ? resolveUrl(media['URI'], baseUrl) : null,
             isDefault: media['DEFAULT'] === 'YES',
+            name: media['NAME'] || media['LANGUAGE'] || 'audio',
           });
         }
         continue;
@@ -151,12 +152,31 @@ export function parseM3U8(text, baseUrl) {
       }
       v.audioUrl = pick && pick.uri !== v.url ? pick.uri : null;
       delete v.audioGroup;
+
+      var dims = (v.resolution || '').split('x');
+      v.width = dims.length === 2 ? parseInt(dims[0], 10) || null : null;
+      v.height = dims.length === 2 ? parseInt(dims[1], 10) || null : null;
+      // In-stream audio if CODECS names an audio codec; unknown CODECS is
+      // assumed to carry audio (most muxed streams omit it).
+      v.hasAudio = !!v.audioUrl || !v.codecs || /mp4a|ac-3|ec-3|opus|mp3/i.test(v.codecs);
+    });
+
+    // Audio renditions that have their own playlist (for "audio only").
+    var audioOnly = [];
+    var seenAudio = {};
+    Object.keys(audioGroups).forEach(function(gid) {
+      audioGroups[gid].forEach(function(r) {
+        if (r.uri && !seenAudio[r.uri]) {
+          seenAudio[r.uri] = true;
+          audioOnly.push({ url: r.uri, name: r.name });
+        }
+      });
     });
 
     // Sort descending by bandwidth
     variants.sort(function(a, b) { return b.bandwidth - a.bandwidth; });
 
-    return { kind: 'master', variants };
+    return { kind: 'master', variants, audioOnly };
   }
 
   // ---- Media playlist ----
@@ -236,5 +256,9 @@ export function parseM3U8(text, baseUrl) {
     }
   }
 
-  return { kind: 'media', segments, totalDuration, targetDuration, encrypted };
+  // VOD playlists end with #EXT-X-ENDLIST; without it the playlist is live
+  // (a sliding window that keeps growing).
+  var live = !/^#EXT-X-ENDLIST\s*$/m.test(text);
+
+  return { kind: 'media', segments, totalDuration, targetDuration, encrypted, live };
 }

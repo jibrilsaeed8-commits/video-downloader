@@ -36,6 +36,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (type === 'hls.download') {
     const { requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency } = message;
+    const mode = message.mode === 'audio' ? 'audio' : 'av';
     if (activeDownloads.has(requestId)) {
       sendResponse({ ok: false, error: 'duplicate requestId' });
       return false;
@@ -43,7 +44,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const ctrl = new AbortController();
     activeDownloads.set(requestId, ctrl);
 
-    runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal)
+    runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal, mode)
       .then((result) => finished({ requestId, ok: true, ...result }))
       .catch((err) => {
         const cancelled = isAbort(err) || ctrl.signal.aborted;
@@ -129,9 +130,11 @@ async function handleProbe(url) {
  * @param {string|null} audioUrl
  * @param {number} concurrency
  * @param {AbortSignal} signal
+ * @param {'av'|'audio'} [mode]  'audio': only the audio, as .m4a — from the
+ *   separate audio rendition when there is one, else stripped from the variant
  * @returns {Promise<{blobUrl: string, sizeBytes: number}>}
  */
-async function runJob(requestId, videoUrl, audioUrl, concurrency, signal) {
+async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode = 'av') {
   const progress = (extra) => {
     chrome.runtime.sendMessage({ type: 'hls.progress', requestId, ...extra })
       .catch(() => { /* SW asleep / popup closed */ });
@@ -143,8 +146,11 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal) {
   if (signal.aborted) throw new Error('cancelled');
 
   const tag = 'j' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
-  const tracks = [{ name: 'v', url: videoUrl }];
-  if (audioUrl) tracks.push({ name: 'a', url: audioUrl });
+  const audioOnly = mode === 'audio';
+  const tracks = audioOnly
+    ? [{ name: 'a', url: audioUrl || videoUrl }]
+    : [{ name: 'v', url: videoUrl }];
+  if (!audioOnly && audioUrl) tracks.push({ name: 'a', url: audioUrl });
 
   for (const t of tracks) {
     t.segments = (await fetchMediaPlaylist(t.url, signal)).segments;
@@ -154,7 +160,7 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal) {
 
   const total = tracks.reduce((n, t) => n + t.segments.length, 0);
   const written = new Set();
-  const outFile = tag + '_out.mp4';
+  const outFile = tag + (audioOnly ? '_out.m4a' : '_out.mp4');
   let done = 0;
   let bytes = 0;
 
@@ -180,8 +186,13 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal) {
 
     const args = [];
     for (const t of tracks) args.push('-i', 'concat:' + t.files.join('|'));
-    if (tracks.length > 1) args.push('-map', '0:v:0?', '-map', '1:a:0');
-    args.push('-c', 'copy', '-bsf:a', 'aac_adtstoasc', outFile);
+    if (audioOnly) {
+      args.push('-vn', '-c:a', 'copy');
+    } else {
+      if (tracks.length > 1) args.push('-map', '0:v:0?', '-map', '1:a:0');
+      args.push('-c', 'copy');
+    }
+    args.push('-bsf:a', 'aac_adtstoasc', outFile);
 
     await execAbortable(ffmpeg, args, signal);
 
@@ -191,7 +202,7 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal) {
     try { await ffmpeg.deleteFile(outFile); } catch { /* ignore */ }
     if (signal.aborted) throw new Error('cancelled');
 
-    const blobUrl = URL.createObjectURL(new Blob([out], { type: 'video/mp4' }));
+    const blobUrl = URL.createObjectURL(new Blob([out], { type: audioOnly ? 'audio/mp4' : 'video/mp4' }));
     return { blobUrl, sizeBytes: out.byteLength };
   } finally {
     // On failure/cancel, clean up whatever reached the FS — unless the
