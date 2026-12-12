@@ -209,3 +209,11 @@ test('effectiveFilename', () => {
   assert.equal(effectiveFilename({ kind: 'hls', title: 'S' }, { container: 'TS' }, 'av'), 'S.mp4');
   assert.equal(effectiveFilename({ kind: 'fmt', title: 'W' }, { container: 'WEBM' }, 'av'), 'W.webm');
 });
+
+test('effectiveFilename: audio keeps a WEBM container as .webm', async () => {
+  const { effectiveFilename } = await import('../background/sources.js');
+  const src = { kind: 'fmt', title: 'Song', customName: null };
+  assert.equal(effectiveFilename(src, { container: 'WEBM', group: 'audio' }, 'audio'), 'Song.webm');
+  assert.equal(effectiveFilename(src, { container: 'M4A', group: 'audio' }, 'audio'), 'Song.m4a');
+  assert.equal(effectiveFilename({ kind: 'hls', title: 'S' }, { container: 'MP4' }, 'audio'), 'S.m4a');
+});

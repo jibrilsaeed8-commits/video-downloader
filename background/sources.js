@@ -129,7 +129,10 @@ export function effectiveFilename(source, option, mode) {
   const custom = source.customName && source.customName.trim();
   let base = custom || source.title || 'video';
   let ext;
-  if (mode === 'audio') ext = '.m4a';
+  if (mode === 'audio') {
+    // HLS audio is remuxed to .m4a; a direct audio file keeps its container.
+    ext = source.kind !== 'hls' && option && option.container === 'WEBM' ? '.webm' : '.m4a';
+  }
   else if (source.kind === 'hls') ext = '.mp4';
   else ext = EXT_BY_CONTAINER[(option && option.container) || 'MP4'] || '.mp4';
   base = base.replace(MEDIA_EXT, '');
