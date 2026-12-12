@@ -1,0 +1,173 @@
+/**
+ * card.js — one source card (layout A): thumbnail · badge + title ·
+ * ✎ rename · quality select · split Download button, plus its job states.
+ */
+
+import { h } from './popover.js';
+import { openListbox } from './listbox.js';
+import { openMenu } from './menu.js';
+import {
+  formatDuration, optionShort, optionLabel, sizeLabel, humanSize,
+  progressText, progressFraction,
+} from './format.js';
+
+const BADGES = { fmt: 'FMT', hls: 'HLS', file: 'FILE', dash: 'DASH' };
+const LARGE_KBPS = 20000; // HLS above this asks before starting (≈ 4K)
+
+function thumbEl(source) {
+  const wrap = h('div', { class: 'thumb', 'aria-hidden': 'true' });
+  if (source.thumbnail) {
+    const img = h('img', { class: 'cover', src: source.thumbnail, alt: '', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', () => { img.remove(); wrap.prepend(document.createTextNode('▶')); });
+    wrap.appendChild(img);
+  } else {
+    wrap.appendChild(document.createTextNode('▶'));
+  }
+  if (source.favicon) {
+    const ico = h('img', { class: 'site', src: source.favicon, alt: '' });
+    ico.addEventListener('error', () => ico.remove());
+    wrap.appendChild(ico);
+  }
+  const dur = formatDuration(source.duration);
+  if (dur) wrap.appendChild(h('span', { class: 'dur', text: dur }));
+  return wrap;
+}
+
+function selectedOption(source, view) {
+  return source.options.find((o) => o.id === view.selectedId)
+    || source.options.find((o) => o.id === source.defaultOption)
+    || source.options[0] || null;
+}
+
+function detailsEl(source, option, a) {
+  const rows = [
+    ['Type', BADGES[source.kind] + (option && option.group === 'video' ? ' · video only' : option && option.group === 'audio' ? ' · audio only' : '')],
+    ['Format', option ? optionLabel(option) : '—'],
+    ['Bitrate', option && option.bitrateKbps ? option.bitrateKbps + ' kbps' : '—'],
+    ['Size', option ? sizeLabel(option) || 'unknown' : '—'],
+    ['Site', source.site || '—'],
+  ];
+  const url = option ? option.url || option.hlsVariantUrl : source.urls && source.urls[0];
+  const dl = h('dl', { class: 'details' });
+  for (const [k, v] of rows) dl.append(h('dt', { text: k }), h('dd', { text: v, title: v }));
+  if (url) {
+    dl.appendChild(h('div', { class: 'url-row' },
+      h('code', { text: url, title: url }),
+      h('button', { class: 'link-btn', text: 'Copy', onclick: () => a.copy(url) })));
+  }
+  return dl;
+}
+
+/**
+ * @param {object} source  from the SW (background/sources.js)
+ * @param {object} view    {job, finished, failed, selectedId, renaming, detailsOpen, whyOpen, confirming}
+ * @param {object} ctx     {settings, actions}
+ * @returns {HTMLElement}
+ */
+export function renderCard(source, view, ctx) {
+  const a = ctx.actions;
+  const option = selectedOption(source, view);
+  const name = source.customName || source.title || 'Untitled video';
+
+  // ---- title row
+  const titleRow = h('div', { class: 'title-row' });
+  if (view.renaming) {
+    const input = h('input', { class: 'title-input', type: 'text', value: name, 'aria-label': 'File name' });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); a.rename(source.id, input.value); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); a.stopRename(source.id); }
+    });
+    input.addEventListener('blur', () => a.stopRename(source.id));
+    titleRow.appendChild(input);
+    queueMicrotask(() => { input.focus(); input.select(); });
+  } else {
+    titleRow.appendChild(h('div', { class: 'title', title: name },
+      h('span', { class: 'badge ' + source.kind, text: BADGES[source.kind] || '?' }),
+      name,
+      source.noSound ? h('span', { class: 'tag-nosound', text: 'no sound' }) : null));
+  }
+  titleRow.appendChild(h('button', {
+    class: 'x-btn', title: 'Hide from list', 'aria-label': 'Hide from list', text: '✕',
+    onclick: () => a.hide(source.id),
+  }));
+
+  const body = h('div', { class: 'body' }, titleRow);
+  const job = view.job;
+
+  // ---- states that replace the controls row
+  if (source.locked) {
+    body.appendChild(h('div', { class: 'state-line' },
+      h('span', { class: 'locked', text: '🔒 Locked by the site' }),
+      h('button', { class: 'link-btn', text: view.whyOpen ? 'Hide' : 'Why?', onclick: () => a.toggleWhy(source.id) })));
+    if (view.whyOpen) body.appendChild(h('div', { class: 'why', text: source.locked.hint }));
+  } else if (job) {
+    const frac = progressFraction(job);
+    const bar = h('div', { class: 'bar' + (frac == null ? ' indet' : '') }, h('i'));
+    if (frac != null) bar.firstChild.style.width = Math.round(frac * 100) + '%';
+    body.appendChild(bar);
+    body.appendChild(h('div', { class: 'state-line' },
+      h('span', { class: 'grow', text: (job.mode === 'audio' ? 'Audio · ' : '') + progressText(job) }),
+      job.state === 'saving' ? null : h('button', { class: 'btn', text: 'Cancel', onclick: () => a.cancel(job.id) })));
+  } else if (view.confirming && option) {
+    body.appendChild(h('div', { class: 'state-line' },
+      h('span', { class: 'grow confirm', text: (sizeLabel(option) || optionLabel(option)) + ' — continue?' }),
+      h('button', { class: 'btn primary', text: 'Continue', onclick: () => a.download(source, option.id, 'av', view.confirmSaveAs, true) }),
+      h('button', { class: 'btn', text: 'Cancel', onclick: () => a.confirm(source.id, false) })));
+  } else if (view.failed) {
+    body.appendChild(h('div', { class: 'state-line' },
+      h('span', { class: 'grow err', title: view.failed.error, text: '✕ ' + view.failed.error }),
+      h('button', { class: 'btn', text: 'Retry', onclick: () => a.download(source, option && option.id, view.failed.mode || 'av', false) })));
+  } else if (view.finished && ctx.settings.showFinished) {
+    body.appendChild(h('div', { class: 'state-line' },
+      h('span', { class: 'grow ok', text: '✓ Downloaded' + (view.finished.sizeBytes ? ' · ' + humanSize(view.finished.sizeBytes) : '') }),
+      view.finished.downloadId != null ? h('button', { class: 'link-btn', text: 'Show', onclick: () => a.showFile(view.finished.downloadId) }) : null,
+      h('button', { class: 'link-btn', text: 'Again', onclick: () => a.clearFinished(source.id) })));
+  } else if (source.kind === 'dash') {
+    body.appendChild(h('div', { class: 'state-line' },
+      h('span', { class: 'grow', text: 'DASH stream' }),
+      h('button', { class: 'btn', disabled: true, title: 'DASH not supported yet', text: '⤓ Get' })));
+  } else if (!source.options.length) {
+    body.appendChild(h('div', { class: 'state-line' },
+      h('span', { class: 'grow', text: source.probeFailed ? 'Couldn’t read this stream' : 'Checking stream…' })));
+  } else {
+    // ---- normal controls: ✎ · quality · split button
+    const sel = h('button', {
+      class: 'select', title: option ? optionLabel(option) : '', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
+    }, (option && option.container) || '', h('b', { text: option && option.height ? option.height + 'p' : (option && option.group === 'audio' ? 'audio' : '—') }), '▾');
+    sel.addEventListener('click', () => openListbox(sel, source.options, option && option.id, (id) => a.select(source.id, id)));
+
+    const more = h('button', { class: 'more', title: 'More', 'aria-label': 'More download options', 'aria-haspopup': 'menu', text: '▾' });
+    more.addEventListener('click', () => openMenu(more, [
+      { label: 'Download', onClick: () => a.download(source, option.id, 'av', false) },
+      { label: 'Download as…', hint: 'pick folder', onClick: () => a.download(source, option.id, 'av', true) },
+      {
+        label: 'Download audio only',
+        disabled: source.kind === 'file',
+        title: source.kind === 'file' ? 'needs a stream with separate audio' : null,
+        onClick: () => a.download(source, option.id, 'audio', false),
+      },
+      'sep',
+      { label: 'Copy URL', onClick: () => a.copy(option.url || option.hlsVariantUrl) },
+      { label: view.detailsOpen ? 'Hide details' : 'Details', hint: 'format, size, source', onClick: () => a.toggleDetails(source.id) },
+    ]));
+
+    body.appendChild(h('div', { class: 'ctl' },
+      h('button', { class: 'sq', title: 'Rename', 'aria-label': 'Rename', text: '✎', onclick: () => a.startRename(source.id) }),
+      sel,
+      h('div', { class: 'split' },
+        h('button', {
+          class: 'main', title: optionShort(option), text: '⤓ Get',
+          onclick: () => a.download(source, option.id, 'av', false),
+        }),
+        more)));
+  }
+
+  if (view.detailsOpen && !source.locked) body.appendChild(detailsEl(source, option, a));
+
+  return h('div', { class: 'card', role: 'listitem', 'data-id': source.id }, thumbEl(source), body);
+}
+
+/** True when starting this option should ask first (very large HLS). */
+export function needsConfirm(source, option) {
+  return source.kind === 'hls' && option && (option.bitrateKbps || 0) > LARGE_KBPS;
+}
