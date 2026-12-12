@@ -1,0 +1,29 @@
+# End-to-end tests
+
+`npm run e2e` loads the unpacked extension into Playwright's Chromium and drives the real popup against a local HLS fixture. It's dev-only: the extension itself has no npm dependencies.
+
+## Requirements
+
+- `npm i` (installs the dev dependency `playwright-core`)
+- A Playwright Chromium build: `npx playwright-core install chromium`
+- `ffmpeg` and `ffprobe` on PATH
+
+If any of these is missing, the run prints `SKIP e2e: …` and exits 0.
+
+## What it does
+
+- `fixture.cjs` generates the test media once with ffmpeg into `%TEMP%/vdl-e2e-fixture-v1` and serves it on `127.0.0.1:8765`:
+  - a 30 s master playlist with 360p and 720p video-only variants plus a separate audio rendition;
+  - a 5 s clip;
+  - a playlist that fails twice before it works.
+
+  Segments are delayed 150 ms each, so downloads take a couple of seconds.
+- `run.cjs` opens the popup as `popup/popup.html?tab=<tabId>` (the `?tab=` parameter points it at the test page's tab) and checks:
+  1. the master card defaults to 720p and downloads an MP4 with both video and audio;
+  2. closing and reopening the popup mid-download keeps the progress;
+  3. clearing the list mid-download moves the job to the Downloads strip, and it still completes;
+  4. a source whose formats are all ciphered renders as a locked card;
+  5. the junk filter hides the 5 s clip and shows "1 hidden";
+  6. Force detection re-probes a playlist that failed.
+
+The run exits 1 if any case fails.

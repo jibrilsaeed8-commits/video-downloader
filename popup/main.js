@@ -22,6 +22,7 @@ const state = {
   view: 'list',
   gotSnapshot: false,
   autoNoVideoDone: false,
+  userActed: false,     // any click/key since the popup opened
 };
 
 // ---------------------------------------------------------------- messaging
@@ -108,8 +109,13 @@ async function markFinishedFromHistory() {
   } catch { /* history unavailable: cards stay idle */ }
 }
 
+/**
+ * Open "No video?" by itself only on a page with nothing found — not after
+ * the user cleared the list or while downloads are showing in the strip.
+ */
 function maybeAutoNoVideo() {
-  if (state.autoNoVideoDone || state.view !== 'list' || state.sources.length > 0) return;
+  if (state.autoNoVideoDone || state.userActed || state.view !== 'list') return;
+  if (state.sources.length > 0 || state.jobs.size > 0) return;
   state.autoNoVideoDone = true;
   showView('nodetect');
 }
@@ -270,6 +276,10 @@ async function init() {
   $('ftr-novideo').addEventListener('click', () => showView(state.view === 'nodetect' ? 'list' : 'nodetect'));
   $('ftr-folder').addEventListener('click', () => send('openFolder').catch((e) => toast(e.message, true)));
   $('ftr-clear').addEventListener('click', () => send('clearList', { tabId: state.tabId }).catch((e) => toast(e.message, true)));
+
+  const acted = () => { state.userActed = true; };
+  document.addEventListener('pointerdown', acted, { capture: true, once: true });
+  document.addEventListener('keydown', acted, { capture: true, once: true });
 
   connect();
 }

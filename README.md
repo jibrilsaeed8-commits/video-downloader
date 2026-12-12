@@ -11,11 +11,13 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 | Format | Detection | Download | Notes |
 |---|---|---|---|
 | MP4 / WebM / MOV direct | Yes | Yes | Via network sniffer + DOM scan |
-| HLS (`.m3u8`) | Yes | Yes — muxed to MP4 | Requires ffmpeg.wasm vendor files |
+| HLS (`.m3u8`) | Yes | Yes — muxed to MP4, or audio only (.m4a) | Separate audio renditions are merged in. Requires ffmpeg.wasm vendor files |
+| HLS encrypted (AES-128) / live | Detected | Disabled | Shown as a locked card |
 | DASH (`.mpd`) | Detected | Disabled | Listed in UI; mux not yet implemented |
 | Vimeo public videos | Yes (extractor) | Yes | Progressive streams only |
 | YouTube — uncipered streams | Yes (extractor) | Yes | Many short/embed videos |
-| YouTube — ciphered streams | Detected | Disabled | Shown as amber badge; use yt-dlp |
+| YouTube — ciphered streams | Detected | Disabled | Locked card (amber badge when everything is locked); use yt-dlp |
+| YouTube 720p+ with sound | — | Not yet | Video-only and audio-only formats are listed separately; merging is planned |
 | DRM (Widevine/PlayReady) | No | No | Cannot be downloaded by any extension |
 
 ---
@@ -58,32 +60,43 @@ See `vendor/ffmpeg/README.md` for the exact CDN URLs and a download snippet.
 
 ## Usage
 
-1. **Browse** to a page that contains a video.
-2. **Play** the video so it begins loading (the network sniffer captures the stream URL).
-3. **Click the Video Downloader icon** in the toolbar.
-4. The popup shows a list of detected streams. The badge on the icon shows the count.
-5. **Pick a stream** and click **Download** (for direct files) or **Open** (for HLS streams).
-6. For HLS: choose a quality variant, adjust the parallel-chunks slider if needed, and click **Start Download**. Progress is shown in real time. The final MP4 is saved to your Downloads folder.
+1. **Browse** to a page with a video and **play** it (many sites only load the stream once it plays).
+2. **Click the Video Downloader icon.** The badge shows how many videos were found.
+3. Each video is a **card**: thumbnail, title, a quality dropdown and a **⤓ Get** button.
+   - The dropdown is grouped into **Video + audio**, **Video only — no sound** and **Audio only**, with sizes (≈ = estimate). It starts on your preferred quality with sound.
+   - **✎** renames the file. **✕** hides the card.
+   - The **▾** menu next to ⤓ Get: Download · Download as… (pick a folder) · Download audio only · Copy URL · Details.
+4. Progress shows on the card and keeps going if you close the popup. Downloads whose card is gone (page changed, list cleared) show in the **Downloads** strip at the top; only **Cancel** stops a download.
+5. Footer: **⚙** Settings · **No video?** (tips + Force detection) · **🕘** History · **📁** open the downloads folder · **🗑** clear the list.
+
+Very large HLS streams (over 20 Mbps, about 4K) ask for confirmation on the card before starting. Tiny clips and ads (under 20 s or 500 KB) are hidden; a "N hidden — show" link brings them back.
 
 ---
 
 ## Settings
 
-Click the **gear icon** (⚙) in the popup header to open the Settings panel.
+Click **⚙** in the popup footer. Every change saves immediately (`chrome.storage.local`).
 
 | Setting | Default | Description |
 |---|---|---|
-| Download subfolder | *(empty)* | Relative path appended to your Downloads folder (e.g. `Videos` saves to `Downloads/Videos/`). Leave blank to save directly to Downloads. |
-| Parallel HLS chunks | 4 | Number of HLS segments fetched concurrently. Range: 1–8. Higher values are faster on fast connections but use more memory. |
-| Ask where to save each time | On | When enabled, Chrome shows a Save As dialog for each download. Turn off to save silently to the configured folder. |
+| Subfolder | *(empty)* | Folder inside your Downloads folder (e.g. `Videos`). |
+| Ask where to save each time | Off | Show a Save As dialog for every download. |
+| Notify when a download finishes | On | Desktop notification; click it to show the file. |
+| Downloads at once | 3 | 1–6. Only one HLS stream is fetched/muxed at a time; the rest wait. |
+| Parallel chunks per stream | 4 | HLS segments fetched at once (1–16). |
+| Preferred quality | 1080p | Highest / 1080p / 720p / 480p — picks the closest format that has sound. |
+| Sort | Smart | Smart (main video first, then by size), Newest first, Oldest first. |
+| Hide tiny clips and ads | On | Hides sources under 20 s or 500 KB (never site-extracted videos or the page's main video). |
+| Keep a history of downloads | On | Last 200 downloads, stored in this browser only. |
+| Show finished downloads in the list | On | Finished cards show "✓ Downloaded · Show". |
 
-Settings are persisted via `chrome.storage.local` and survive browser restarts.
+Settings from v0.1 (subfolder, parallel chunks, Ask where to save) are migrated automatically.
 
 ---
 
 ## Architecture
 
-The extension consists of four cooperating components. The **service worker** (`background/service_worker.js`) listens on `webRequest.onResponseStarted` for all tabs, classifies URLs by content-type and path extension, maintains a per-tab capture store in memory and `chrome.storage.session`, and routes download commands. The **content scripts** (`content/content.js`, `content/youtube.js`, `content/vimeo.js`) scan the DOM for `<video>` elements, intercept JS-assigned `src` attributes via a `MAIN`-world hook, and parse site-specific player APIs (Vimeo `playerConfig`, YouTube `ytInitialPlayerResponse`). The **popup** (`popup/popup.js`) renders the capture list, handles direct downloads via `chrome.downloads`, drives the HLS quality-picker panel, and manages settings. For HLS, the popup delegates muxing to an **offscreen document** (`offscreen/ffmpeg-worker.js`) which fetches segments concurrently, writes them to ffmpeg.wasm's virtual filesystem, runs `ffmpeg -i input.ts -c copy out.mp4`, and returns a blob URL that the service worker passes to `chrome.downloads.download`.
+The extension has four parts. The **service worker** (`background/`) captures media URLs (`webRequest` sniffer plus content-script reports), probes HLS playlists, groups captures into one card per source (`sources.js`), and runs the download queue (`downloads.js`): direct files via `chrome.downloads`, HLS via the offscreen document, with history and notifications. The **content scripts** (`content/`) scan the DOM for `<video>` elements, hook JS-assigned `src` in the page's `MAIN` world, report the page's main video, and read Vimeo `playerConfig` / YouTube player responses. The **popup** (`popup/`, plain ES modules) subscribes to the service worker over a `ui` port and renders cards, the Downloads strip, Settings, History and "No video?". The **offscreen document** (`offscreen/`) fetches HLS segments straight into ffmpeg.wasm's virtual filesystem, muxes them (video + separate audio, or audio only), and hands a blob URL back to the queue to save.
 
 ---
 
@@ -113,16 +126,16 @@ The extension consists of four cooperating components. The **service worker** (`
 : Reload the popup. The service worker may have woken from idle and the in-memory capture store was re-populated from session storage just after the popup queried it. Click the ↺ refresh button.
 
 **HLS download starts but progress stalls at 0%**
-: The offscreen document could not load ffmpeg.wasm. Verify the three `vendor/ffmpeg/` files are present and match the expected filenames. Open `chrome://extensions`, click the extension's service worker link, and check the console for errors.
+: The offscreen document could not load ffmpeg.wasm. Verify the four `vendor/ffmpeg/` files (including `814.ffmpeg.js`) are present and match the expected filenames. Open `chrome://extensions`, click the extension's service worker link, and check the console for errors.
 
-**"Probe failed" error when opening an HLS stream**
-: The stream URL may require authentication cookies or have expired. Try refreshing the page, playing the video again, then clicking Download.
+**An HLS video is missing, or shows "Couldn't read this stream"**
+: The playlist couldn't be fetched (it may need cookies or have expired), so it's hidden as junk. Play the video again, then use **No video? → Force detection**, or click "N hidden — show".
 
 **Downloaded MP4 file is corrupt or won't play**
 : This can happen if some HLS segments failed to download (network error). Re-download with a lower concurrency setting (try 1–2). Also check that ffmpeg-core.wasm is the correct file for your ffmpeg-core.js version.
 
-**Amber badge but no downloadable streams**
-: All detected streams are YouTube ciphered. Use [yt-dlp](https://github.com/yt-dlp/yt-dlp) (`yt-dlp <URL>`) to download these.
+**Amber badge / "🔒 Locked by the site"**
+: Every detected stream is locked (YouTube ciphered, encrypted HLS or a live stream). For YouTube, Use [yt-dlp](https://github.com/yt-dlp/yt-dlp) (`yt-dlp <URL>`) to download these.
 
 ---
 
@@ -139,6 +152,17 @@ No build step is required. Edit any `.js` file and reload the extension at `chro
 - [ ] Verify settings save and reload correctly across popup open/close.
 
 ---
+
+### Tests
+
+```powershell
+npm test        # unit tests (node --test), no install needed
+npm i           # once: dev-only playwright-core for the end-to-end tests
+npm run e2e     # loads the extension in Playwright's Chromium against a local HLS fixture
+```
+
+`npm run e2e` needs a Playwright Chromium build (`npx playwright-core install chromium`) and `ffmpeg`/`ffprobe` on PATH; it skips with a message if any is missing. See `test/e2e/README.md`.
+
 
 ## Credits
 

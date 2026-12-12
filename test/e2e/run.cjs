@@ -1,0 +1,213 @@
+// End-to-end tests: load the unpacked extension in Playwright's Chromium,
+// drive the real popup against the local HLS fixture. Dev-only.
+//
+//   npm run e2e
+//
+// Needs: `npm i` (playwright-core), a Playwright Chromium build
+// (npx playwright-core install chromium), and ffmpeg + ffprobe on PATH.
+// Skips (exit 0) with a message when any of those is missing.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const fixture = require('./fixture.cjs');
+
+const EXT = path.resolve(__dirname, '..', '..');
+const BASE = 'http://127.0.0.1:' + fixture.PORT + '/';
+
+function findChromium() {
+  const root = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.cache'), 'ms-playwright');
+  if (!fs.existsSync(root)) return null;
+  const dirs = fs.readdirSync(root).filter((d) => /^chromium-\d+$/.test(d))
+    .sort((a, b) => parseInt(b.split('-')[1], 10) - parseInt(a.split('-')[1], 10));
+  for (const d of dirs) {
+    for (const rel of ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-linux/chrome', 'chrome-linux64/chrome',
+      'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
+      const p = path.join(root, d, rel);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
+function skip(why) {
+  console.log('SKIP e2e: ' + why);
+  process.exit(0);
+}
+
+const results = [];
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push([name, true]);
+    console.log('PASS ' + name);
+  } catch (err) {
+    results.push([name, false]);
+    console.log('FAIL ' + name + '\n     ' + (err && err.message || err).split('\n')[0]);
+  }
+}
+function expect(cond, msg) { if (!cond) throw new Error(msg); }
+
+function streams(file) {
+  const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]);
+  return r.stdout.toString().split(/\s+/).filter(Boolean);
+}
+
+(async () => {
+  let chromium;
+  try { ({ chromium } = require('playwright-core')); } catch { skip('playwright-core not installed (npm i)'); }
+  const exe = findChromium();
+  if (!exe) skip('no Playwright Chromium found (npx playwright-core install chromium)');
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    if (spawnSync(tool, ['-version']).status !== 0) skip(tool + ' not on PATH');
+  }
+
+  fixture.build();
+  const server = await fixture.serve();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vdl-e2e-'));
+  const dlDir = path.join(tmp, 'downloads');
+  fs.mkdirSync(dlDir);
+  const ctx = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
+    executablePath: exe, headless: true, acceptDownloads: true, downloadsPath: dlDir,
+    args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT],
+  });
+
+  try {
+    const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 });
+    const extId = new URL(sw.url()).host;
+    const files = () => fs.readdirSync(dlDir);
+
+    async function openPage(name) {
+      const page = await ctx.newPage();
+      await page.goto(BASE + name);
+      await page.waitForFunction(() => document.title.endsWith('loaded'));
+      const tabId = await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, BASE + name);
+      return { page, tabId };
+    }
+    async function openPopup(tabId) {
+      const popup = await ctx.newPage();
+      await popup.setViewportSize({ width: 380, height: 600 });
+      popup.on('pageerror', (e) => console.log('     [popup error] ' + e.message));
+      await popup.goto(`chrome-extension://${extId}/popup/popup.html?tab=${tabId}`);
+      return popup;
+    }
+    /** Wait for the master card's Download button (pressing "Again" if it shows ✓ Downloaded). */
+    async function readyToDownload(popup) {
+      await popup.waitForSelector('.card', { timeout: 15000 });
+      const again = await popup.$('.card button.link-btn:text("Again")');
+      if (again) await again.click();
+      await popup.waitForSelector('.card .split .main', { timeout: 15000 });
+    }
+    const cardText = (popup) => popup.$eval('.card', (c) => c.innerText.replace(/\s+/g, ' ')).catch(() => '');
+    async function waitFor(fn, ms, what) {
+      const t0 = Date.now();
+      for (;;) {
+        const v = await fn();
+        if (v) return v;
+        if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what);
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+
+    // Downloads must not open a Save As dialog in automation.
+    const setup = await openPopup(-1);
+    await setup.evaluate(() => chrome.runtime.sendMessage({ type: 'saveSettings', settings: { saveAs: false, notify: false } }));
+    await setup.close();
+
+    const master = await openPage('index.html');
+
+    await check('1. separate-audio master: default 720p, MP4 with video + audio', async () => {
+      const popup = await openPopup(master.tabId);
+      await popup.waitForSelector('.card .split .main', { timeout: 15000 });
+      const sel = await popup.$eval('.card .select', (b) => b.innerText);
+      expect(/720p/.test(sel), 'default option should be 720p, got "' + sel + '"');
+      const before = files().length;
+      await popup.click('.card .split .main');
+      await waitFor(async () => /Downloaded/.test(await cardText(popup)), 60000, '✓ Downloaded');
+      await waitFor(() => files().length > before, 10000, 'file on disk');
+      const newest = files().map((f) => path.join(dlDir, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+      const s = streams(newest);
+      expect(s.includes('video') && s.includes('audio'), 'expected video+audio streams, got ' + s.join(','));
+      await popup.close();
+    });
+
+    await check('2. popup closed mid-download keeps progress', async () => {
+      let popup = await openPopup(master.tabId);
+      await readyToDownload(popup);
+      await popup.click('.card .split .main');
+      await waitFor(async () => /Waiting|segments|Starting/.test(await cardText(popup)), 10000, 'job to start');
+      await popup.close();
+      popup = await openPopup(master.tabId);
+      await popup.waitForSelector('.card', { timeout: 15000 });
+      await popup.waitForTimeout(500);
+      const txt = await cardText(popup);
+      expect(/Waiting|segments|Starting|Muxing|Saving|Downloaded/.test(txt), 'card is idle after reopen: "' + txt + '"');
+      await waitFor(async () => /Downloaded/.test(await cardText(popup)), 60000, 'finish');
+      await popup.close();
+    });
+
+    await check('3. clear list mid-download → Downloads strip, still completes', async () => {
+      const popup = await openPopup(master.tabId);
+      await readyToDownload(popup);
+      const before = files().length;
+      await popup.click('.card .split .main');
+      await waitFor(async () => /Waiting|segments|Starting/.test(await cardText(popup)), 10000, 'job to start');
+      await popup.click('#ftr-clear');
+      await popup.waitForSelector('#strip:not([hidden]) .strip-row', { timeout: 5000 });
+      await waitFor(() => files().length > before, 60000, 'file on disk');
+      const view = await popup.$eval('#hdr-title', (t) => t.textContent);
+      expect(view === 'Video Downloader', 'list view should stay open while a download runs, got "' + view + '"');
+      await waitFor(async () => popup.$eval('#strip', (s) => s.hidden), 10000, 'strip to empty');
+      await popup.close();
+    });
+
+    await check('4. all-ciphered source renders as a locked card', async () => {
+      const popup = await openPopup(master.tabId);
+      await popup.evaluate((tabId) => chrome.runtime.sendMessage({
+        type: 'addCapture', tabId,
+        entry: {
+          url: 'https://www.youtube.com/watch?v=lockedTest&itag=22', kind: 'progressive', extractor: true,
+          source: 'youtube', videoId: 'lockedTest', ciphered: true, pageTitle: 'Locked Test - YouTube',
+          pageUrl: 'https://www.youtube.com/watch?v=lockedTest',
+        },
+      }), master.tabId);
+      await waitFor(async () => /Locked by the site/.test(await popup.evaluate(() => document.body.innerText)), 5000, 'locked card');
+      expect(!(await popup.$('.card:has(.locked) .split')), 'locked card must not have a Download button');
+      await popup.close();
+    });
+
+    await check('5. junk filter hides a 5 s clip, "1 hidden" shown', async () => {
+      const short = await openPage('short.html');
+      await short.page.waitForTimeout(800);
+      const popup = await openPopup(short.tabId);
+      await popup.waitForTimeout(1500);
+      await popup.click('#hdr-back').catch(() => {}); // auto "No video?" may have opened
+      const link = await popup.$eval('#hidden-link', (l) => (l.hidden ? '' : l.textContent));
+      expect(/^1 hidden/.test(link), 'expected "1 hidden", got "' + link + '"');
+      expect((await popup.$$('.card')).length === 0, 'no visible cards expected');
+      await popup.close();
+      await short.page.close();
+    });
+
+    await check('6. Force detection re-probes a stream that failed', async () => {
+      const flaky = await openPage('flaky.html');
+      await flaky.page.waitForTimeout(800);
+      const popup = await openPopup(flaky.tabId);
+      await popup.waitForSelector('#view-nodetect:not([hidden]) .btn.primary', { timeout: 5000 });
+      expect((await popup.$$('.card')).length === 0, 'failed probe should not show a card yet');
+      await popup.click('#view-nodetect .btn.primary');
+      await popup.waitForSelector('.card .split .main', { timeout: 10000 });
+      await popup.close();
+      await flaky.page.close();
+    });
+  } finally {
+    await ctx.close();
+    server.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  const failed = results.filter(([, ok]) => !ok).length;
+  console.log(`\n${results.length - failed}/${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})().catch((err) => { console.error(err); process.exit(1); });

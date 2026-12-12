@@ -2,8 +2,12 @@
   "name": "video-download-extension",
   "private": true,
   "type": "module",
-  "description": "Dev-only manifest for unit tests; the extension itself has no npm dependencies.",
+  "description": "Dev-only manifest for tests; the extension itself has no npm dependencies.",
   "scripts": {
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "e2e": "node test/e2e/run.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
   }
 }

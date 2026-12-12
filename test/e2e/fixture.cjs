@@ -1,0 +1,76 @@
+// HLS test fixture: generated with ffmpeg into a temp dir (cached between
+// runs) and served on 127.0.0.1:8765. Dev-only.
+//
+//   /index.html     fetches master.m3u8: 2 video variants (360p, 720p, both
+//                   video-only codecs) + a separate audio rendition, 30 s
+//   /short.html     fetches short.m3u8: a 5 s media playlist (junk filter)
+//   /flaky.html     fetches flaky.m3u8, which fails twice then works
+//                   (Force detection re-probes it)
+//   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
+//   a couple of seconds (time to close the popup / clear the list).
+
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const PORT = 8765;
+const SEGMENT_DELAY_MS = 150;
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v1');
+
+function ff(args) {
+  const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd: DIR });
+  if (r.status !== 0) throw new Error('ffmpeg failed: ' + (r.stderr || '').toString());
+}
+
+function hls(input, seconds, codec, prefix, playlist, extra = []) {
+  ff(['-f', 'lavfi', '-i', input, '-t', String(seconds), ...codec, ...extra,
+    '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod',
+    '-hls_segment_filename', prefix + '_%03d.ts', playlist]);
+}
+
+function build() {
+  if (fs.existsSync(path.join(DIR, 'DONE'))) return;
+  fs.mkdirSync(DIR, { recursive: true });
+  const x264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-an'];
+  hls('testsrc=size=640x360:rate=25', 30, x264, 'v360', 'v360.m3u8');
+  hls('testsrc=size=1280x720:rate=25', 30, x264, 'v720', 'v720.m3u8');
+  hls('sine=frequency=440:sample_rate=44100', 30, ['-c:a', 'aac', '-b:a', '96k'], 'aud', 'audio.m3u8');
+  hls('testsrc=size=320x180:rate=25', 5, x264, 'short', 'short.m3u8');
+  fs.copyFileSync(path.join(DIR, 'v360.m3u8'), path.join(DIR, 'flaky.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'master.m3u8'), [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.42c01e",AUDIO="aud"',
+    'v360.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.42c01f",AUDIO="aud"',
+    'v720.m3u8',
+  ].join('\n') + '\n');
+  const page = (title, playlist) => `<!doctype html><title>${title}</title><p>${title}</p>
+<script>fetch('${playlist}').then(r=>r.text()).finally(()=>{document.title='${title} loaded'});</script>`;
+  fs.writeFileSync(path.join(DIR, 'index.html'), page('E2E Master', 'master.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'short.html'), page('E2E Short', 'short.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'flaky.html'), page('E2E Flaky', 'flaky.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'DONE'), '');
+}
+
+const TYPES = { '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t' };
+
+function serve() {
+  let flakyHits = 0;
+  const server = http.createServer((req, res) => {
+    const name = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
+    const file = path.join(DIR, path.basename(name));
+    if (name === 'flaky.m3u8' && ++flakyHits <= 2) { res.writeHead(503); res.end('busy'); return; }
+    if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+    const send = () => {
+      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      fs.createReadStream(file).pipe(res);
+    };
+    if (file.endsWith('.ts')) setTimeout(send, SEGMENT_DELAY_MS); else send();
+  });
+  return new Promise((resolve) => server.listen(PORT, '127.0.0.1', () => resolve(server)));
+}
+
+module.exports = { build, serve, PORT, DIR };
