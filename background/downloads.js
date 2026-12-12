@@ -16,13 +16,15 @@ const JOB_PREFIX = 'job:';
 const BUSY = new Set(['running', 'muxing']);
 /** States in which a browser download (downloadId) is in flight. */
 const HAS_DOWNLOAD = new Set(['running', 'saving']);
+/** A busy HLS job missing from the offscreen document this long after its start is lost. */
+export const HLS_LOST_GRACE_MS = 15_000;
 
 /**
  * @param {object} deps
  * @param {{get, set, remove}} deps.storage   chrome.storage.session-like
  * @param {{get, set, remove}} deps.local     chrome.storage.local-like
  * @param {{download, search, cancel}} deps.downloads  promise-returning
- * @param {(title: string, msg: string, jobId: string) => void} deps.notify
+ * @param {(title: string, msg: string, jobId: string, downloadId: number|null) => void} deps.notify
  * @param {{start(job), cancel(jobId), revoke(blobUrl)}} deps.offscreen
  * @param {() => Promise<object>} deps.getSettings
  * @param {(job: object) => void} [deps.onChange]
@@ -69,9 +71,10 @@ export function createQueue(deps) {
 
   async function startJob(job) {
     job.state = 'running';
+    job.startedAt = Date.now();
     job.progress = { done: 0, total: 0, bytes: 0 };
-    await save(job);
     try {
+      await save(job);
       if (job.kind === 'direct') {
         job.downloadId = await deps.downloads.download({
           url: job.option.url, filename: job.filename, saveAs: Boolean(job.saveAs),
@@ -85,20 +88,33 @@ export function createQueue(deps) {
     }
   }
 
-  /** Start queued jobs while slots are free (one HLS at a time). */
-  async function pump() {
+  /** The next queued job that fits a free slot (one HLS at a time), from fresh storage. */
+  async function pickNext() {
     const settings = await deps.getSettings();
     const max = Math.max(1, Math.min(6, settings.maxConcurrent || 3));
     const jobs = await allJobs();
-    let busy = jobs.filter((j) => BUSY.has(j.state)).length;
-    let hlsBusy = jobs.some((j) => j.kind === 'hls' && BUSY.has(j.state));
-    for (const job of jobs) {
-      if (job.state !== 'queued') continue;
-      if (busy >= max) break;
-      if (job.kind === 'hls' && hlsBusy) continue;
-      busy++;
-      if (job.kind === 'hls') hlsBusy = true;
-      await startJob(job);
+    if (jobs.filter((j) => BUSY.has(j.state)).length >= max) return null;
+    const hlsBusy = jobs.some((j) => j.kind === 'hls' && BUSY.has(j.state));
+    return jobs.find((j) => j.state === 'queued' && !(j.kind === 'hls' && hlsBusy)) || null;
+  }
+
+  // A failed start calls finish() → pump() from inside pump(). The inner call
+  // only flags another pass; the outer loop re-reads storage before each start,
+  // so no job is ever started from a stale copy.
+  let pumping = false;
+  let pumpAgain = false;
+
+  /** Start queued jobs while slots are free. */
+  async function pump() {
+    if (pumping) { pumpAgain = true; return; }
+    pumping = true;
+    try {
+      do {
+        pumpAgain = false;
+        for (let next = await pickNext(); next; next = await pickNext()) await startJob(next);
+      } while (pumpAgain);
+    } finally {
+      pumping = false;
     }
   }
 
@@ -129,7 +145,7 @@ export function createQueue(deps) {
       await deps.local.set({ history: history.slice(0, HISTORY_CAP) });
     }
     if (state === 'done' && settings.notify) {
-      deps.notify('Download finished', 'Downloaded: ' + (job.meta && job.meta.name || job.filename), job.id);
+      deps.notify('Download finished', 'Downloaded: ' + (job.meta && job.meta.name || job.filename), job.id, job.downloadId ?? null);
     }
     await pump();
   }
@@ -263,6 +279,20 @@ export function createQueue(deps) {
     return (await allJobs()).some((j) => j.downloadId != null && HAS_DOWNLOAD.has(j.state));
   }
 
+  /**
+   * Fail busy HLS jobs the offscreen document isn't running any more (it
+   * crashed or was closed), so they don't hold the HLS slot forever.
+   * @param {string[]} activeIds  job ids the offscreen document reports
+   */
+  async function reconcileHls(activeIds, now = Date.now()) {
+    const active = new Set(activeIds);
+    for (const job of await allJobs()) {
+      if (job.kind !== 'hls' || !BUSY.has(job.state) || active.has(job.id)) continue;
+      if (now - (job.startedAt || 0) < HLS_LOST_GRACE_MS) continue;
+      await finish(job, 'failed', 'Stream download stopped unexpectedly — try again');
+    }
+  }
+
   async function rehydrate() {
     await pollDirect();
     await pump();
@@ -293,6 +323,10 @@ export function createQueue(deps) {
     rehydrate: serial(rehydrate),
     retry: serial(retry),
     listActive: serial(listActive),
+    pump: serial(pump),
+    reconcileHls: serial(reconcileHls),
+    /** Run fn(activeJobs) with no queue operation in between (e.g. closing offscreen). */
+    exclusive: serial(async (fn) => fn(await allJobs())),
     hasPollable: serial(hasPollable),
     getHistory,
     clearHistory,

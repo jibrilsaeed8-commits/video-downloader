@@ -32,6 +32,8 @@ const FIFO_CAP = 200;
 const PERSIST_MS = 100;
 const BADGE_MS = 150;
 const POLL_MS = 1000;
+/** Every this many polls, ask the offscreen document which HLS jobs it still runs. */
+const HLS_CHECK_TICKS = 5;
 const OFFSCREEN_GRACE_MS = 30_000;
 
 /** Optional capture fields content scripts may send (card metadata). */
@@ -169,6 +171,15 @@ function mergeMainVideo(prev, next) {
 }
 
 /** Forget everything about a tab's page. Never touches download jobs. */
+/** Drop cached HLS probes no tab's captures refer to (tokenized URLs pile up otherwise). */
+function pruneHlsCache() {
+  const used = new Set();
+  for (const entries of captureMap.values()) for (const e of entries) used.add(e.url);
+  const stale = [...hlsInfo.keys()].filter((url) => !used.has(url));
+  for (const url of stale) hlsInfo.delete(url);
+  if (stale.length) session.remove(stale.map((url) => `hls:${url}`));
+}
+
 function clearTab(tabId) {
   captureMap.set(tabId, []);
   pageMetaMap.delete(tabId);
@@ -178,6 +189,7 @@ function clearTab(tabId) {
   if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
   session.set({ [`captures:${tabId}`]: [] });
   session.remove([`meta:${tabId}`, `renames:${tabId}`, `hidden:${tabId}`]);
+  pruneHlsCache();
   tabChanged(tabId);
 }
 
@@ -223,22 +235,25 @@ chrome.webRequest.onResponseStarted.addListener(
   ['responseHeaders'],
 );
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+// These wait for `ready`: an event that wakes the worker must not be undone
+// by restore() merging the previous page's stored captures back in.
+chrome.tabs.onRemoved.addListener((tabId) => ready.then(() => {
   captureMap.delete(tabId);
   pageMetaMap.delete(tabId);
   renameMap.delete(tabId);
   hiddenMap.delete(tabId);
   revealTabs.delete(tabId);
   session.remove([`captures:${tabId}`, `meta:${tabId}`, `renames:${tabId}`, `hidden:${tabId}`]);
-});
+  pruneHlsCache();
+}));
 
 chrome.webNavigation.onCommitted.addListener((d) => {
-  if (d.frameId === 0) clearTab(d.tabId);
+  if (d.frameId === 0) ready.then(() => clearTab(d.tabId));
 });
 
 // SPA navigation: extractor entries describe the previous video; drop them.
 // The extractor re-emits for the new page.
-chrome.webNavigation.onHistoryStateUpdated.addListener((d) => {
+chrome.webNavigation.onHistoryStateUpdated.addListener((d) => ready.then(() => {
   if (d.frameId !== 0) return;
   const entries = captureMap.get(d.tabId);
   if (!entries) return;
@@ -247,7 +262,7 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((d) => {
   captureMap.set(d.tabId, kept);
   persistCaptures(d.tabId);
   tabChanged(d.tabId);
-});
+}));
 
 function captureFromMessage(partial) {
   const entry = {
@@ -300,10 +315,34 @@ function maybeCloseOffscreen() {
   offscreenCloseTimer = setTimeout(async () => {
     offscreenCloseTimer = null;
     try {
-      if ((await queue.listActive()).some((j) => j.kind === 'hls')) return;
-      if (await chrome.offscreen.hasDocument()) await chrome.offscreen.closeDocument();
+      // Inside the queue's chain: no HLS job can start between check and close.
+      await queue.exclusive(async (jobs) => {
+        if (jobs.some((j) => j.kind === 'hls')) return;
+        if (await chrome.offscreen.hasDocument()) await chrome.offscreen.closeDocument();
+      });
     } catch { /* already gone */ }
   }, OFFSCREEN_GRACE_MS);
+}
+
+let hlsMissedOnce = new Set();
+
+/**
+ * Fail busy HLS jobs the offscreen document lost (crash, closed). A job must
+ * be missing on two checks in a row: one that just ended may be missing for a
+ * moment while its hls.finished message is still on the way.
+ */
+async function checkHls() {
+  let active = [];
+  if (await chrome.offscreen.hasDocument().catch(() => false)) {
+    const reply = await chrome.runtime.sendMessage({ type: 'hls.status' }).catch(() => null);
+    if (!reply || !Array.isArray(reply.active)) return; // can't tell: leave jobs alone
+    active = reply.active;
+  }
+  const missing = (await queue.listActive())
+    .filter((j) => j.kind === 'hls' && !active.includes(j.id)).map((j) => j.id);
+  const firstMiss = missing.filter((id) => !hlsMissedOnce.has(id));
+  hlsMissedOnce = new Set(missing);
+  await queue.reconcileHls([...active, ...firstMiss]);
 }
 
 // =============================================================================
@@ -318,7 +357,8 @@ const queue = createQueue({
     search: (q) => chrome.downloads.search(q),
     cancel: (id) => chrome.downloads.cancel(id),
   },
-  notify(title, message, jobId) {
+  notify(title, message, jobId, downloadId) {
+    if (downloadId != null) session.set({ [`notif:${jobId}`]: downloadId });
     chrome.notifications.create(jobId, {
       type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message,
     });
@@ -354,26 +394,37 @@ const queue = createQueue({
 let pollTimer = null;
 function ensurePolling() {
   if (pollTimer) return;
+  let tick = 0;
   pollTimer = setInterval(async () => {
-    if (!(await queue.hasPollable())) {
+    const jobs = await queue.listActive();
+    if (jobs.length === 0) {
       clearInterval(pollTimer);
       pollTimer = null;
       return;
     }
-    queue.pollDirect();
+    if (await queue.hasPollable()) queue.pollDirect();
+    if (++tick % HLS_CHECK_TICKS === 0 && jobs.some((j) => j.kind === 'hls')) checkHls().catch(() => {});
   }, POLL_MS);
 }
 
 chrome.downloads.onChanged.addListener((delta) => { ready.then(() => queue.handleDownloadChanged(delta)); });
 
 chrome.notifications.onClicked.addListener(async (jobId) => {
-  const entry = (await queue.getHistory()).find((h) => h.id === jobId);
-  if (entry && entry.downloadId != null) chrome.downloads.show(entry.downloadId);
+  const key = `notif:${jobId}`;
+  let downloadId = (await session.get(key))[key];
+  if (downloadId == null) {
+    const entry = (await queue.getHistory()).find((h) => h.id === jobId);
+    downloadId = entry ? entry.downloadId : null;
+  }
+  if (downloadId != null) chrome.downloads.show(downloadId);
   chrome.notifications.clear(jobId);
+  session.remove(key);
 });
+chrome.notifications.onClosed.addListener((jobId) => { session.remove(`notif:${jobId}`); });
 
 onSettingsChanged(() => {
   settingsCache = null;
+  ready.then(() => queue.pump()).catch(() => {});
   hub.settingsChanged();
   for (const tabId of captureMap.keys()) tabChanged(tabId);
 });
@@ -516,7 +567,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
-  // --- from the offscreen document ---
+  // --- from the offscreen document (and nothing else) ---
+  const fromOffscreen = !sender.tab && sender.url === chrome.runtime.getURL('offscreen/offscreen.html');
+  if ((type === 'hls.progress' || type === 'hls.finished') && !fromOffscreen) return false;
   if (type === 'hls.progress') { ready.then(() => queue.handleHlsProgress(message)); return false; }
   if (type === 'hls.finished') { ready.then(() => queue.handleHlsFinished(message)); return false; }
 
@@ -533,6 +586,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'ui') return;
+  if (!((port.sender && port.sender.url) || '').startsWith(chrome.runtime.getURL('popup/'))) {
+    port.disconnect();
+    return;
+  }
   port.onMessage.addListener((m) => {
     if (m && m.type === 'subscribe' && typeof m.tabId === 'number') hub.subscribe(port, m.tabId);
   });
@@ -568,8 +625,13 @@ async function restore() {
   return touched;
 }
 
-const ready = restore().then(async (touched) => {
-  for (const tabId of touched || []) tabChanged(tabId);
-  await queue.rehydrate();
-  ensurePolling();
-});
+// `ready` means the maps are restored. Rehydrating the queue runs after it,
+// separately, so a queue error can't block every later event and request.
+const ready = restore()
+  .catch(() => new Set())
+  .then((touched) => { for (const tabId of touched || []) tabChanged(tabId); });
+ready
+  .then(() => queue.rehydrate())
+  .then(() => checkHls())
+  .catch((err) => console.warn('[vdl] rehydrate failed:', err))
+  .finally(() => ensurePolling());

@@ -162,6 +162,25 @@ function streams(file) {
       await popup.close();
     });
 
+    await check('3b. Cancel button survives progress updates and stops the job', async () => {
+      await master.page.reload(); // case 3 cleared this tab's list
+      await master.page.waitForFunction(() => document.title.endsWith('loaded'));
+      const popup = await openPopup(master.tabId);
+      await readyToDownload(popup);
+      const before = files().length;
+      await popup.click('.card .split .main');
+      await popup.waitForSelector('.card .prog-text', { timeout: 10000 });
+      const btn = await popup.$('.card .state-line .btn');
+      const first = await popup.$eval('.card .prog-text', (t) => t.textContent);
+      await waitFor(async () => (await popup.$eval('.card .prog-text', (t) => t.textContent).catch(() => first)) !== first, 20000, 'progress to move');
+      expect(await btn.evaluate((b) => b.isConnected), 'Cancel button was rebuilt by a progress update');
+      await btn.click();
+      await popup.waitForSelector('.card .split .main', { timeout: 10000 });
+      await popup.waitForTimeout(1500);
+      expect(files().length === before, 'a cancelled download still saved a file');
+      await popup.close();
+    });
+
     await check('4. all-ciphered source renders as a locked card', async () => {
       const popup = await openPopup(master.tabId);
       await popup.evaluate((tabId) => chrome.runtime.sendMessage({

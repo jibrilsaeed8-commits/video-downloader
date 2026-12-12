@@ -18,6 +18,13 @@ export function createHub({ getTabState, listJobs }) {
   const ports = new Map();
   /** @type {Map<number, ReturnType<typeof setTimeout>>} */
   const timers = new Map();
+  /**
+   * Ports whose snapshot is still being read → job events held for them.
+   * Sent after the snapshot, in order, so an older snapshot never overwrites
+   * a newer job state (e.g. bring back a job that just finished).
+   * @type {Map<object, object[]>}
+   */
+  const pending = new Map();
 
   function send(port, msg) {
     try {
@@ -29,9 +36,16 @@ export function createHub({ getTabState, listJobs }) {
 
   async function subscribe(port, tabId) {
     ports.set(port, tabId);
-    port.onDisconnect.addListener(() => ports.delete(port));
-    const [state, jobs] = await Promise.all([getTabState(tabId), listJobs()]);
-    if (ports.has(port)) send(port, { type: 'snapshot', sources: state.sources, hiddenCount: state.hiddenCount, jobs });
+    const held = [];
+    pending.set(port, held);
+    port.onDisconnect.addListener(() => { ports.delete(port); pending.delete(port); });
+    try {
+      const [state, jobs] = await Promise.all([getTabState(tabId), listJobs()]);
+      if (ports.has(port)) send(port, { type: 'snapshot', sources: state.sources, hiddenCount: state.hiddenCount, jobs });
+    } finally {
+      if (pending.get(port) === held) pending.delete(port);
+      for (const msg of held) if (ports.has(port)) send(port, msg);
+    }
   }
 
   function tabChanged(tabId) {
@@ -46,7 +60,11 @@ export function createHub({ getTabState, listJobs }) {
   }
 
   function jobChanged(job) {
-    for (const p of [...ports.keys()]) send(p, { type: 'jobChanged', job });
+    const msg = { type: 'jobChanged', job };
+    for (const p of [...ports.keys()]) {
+      const held = pending.get(p);
+      if (held) held.push(msg); else send(p, msg);
+    }
   }
 
   function settingsChanged() {

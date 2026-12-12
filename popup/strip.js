@@ -5,7 +5,7 @@
  */
 
 import { h } from './popover.js';
-import { progressText, progressFraction } from './format.js';
+import { patchProgress } from './card.js';
 
 /**
  * @param {HTMLElement} container
@@ -15,25 +15,31 @@ import { progressText, progressFraction } from './format.js';
  */
 export function renderStrip(container, jobs, hasCard, onCancel) {
   const orphans = jobs.filter((j) => !hasCard(j));
-  container.replaceChildren();
   container.hidden = orphans.length === 0;
-  if (!orphans.length) return;
-  container.appendChild(h('h3', { text: 'Downloads' }));
+  if (!container.querySelector('h3')) container.prepend(h('h3', { text: 'Downloads' }));
+  const keep = new Set(orphans.map((j) => j.id));
+  for (const row of container.querySelectorAll('.strip-row')) {
+    if (!keep.has(row.dataset.job)) row.remove();
+  }
   for (const job of orphans) {
     const meta = job.meta || {};
-    const frac = progressFraction(job);
-    const bar = h('div', { class: 'bar' + (frac == null ? ' indet' : '') }, h('i'));
-    if (frac != null) bar.firstChild.style.width = Math.round(frac * 100) + '%';
-    const mini = meta.thumbnail
-      ? h('img', { class: 'mini', src: meta.thumbnail, alt: '', referrerpolicy: 'no-referrer' })
-      : h('div', { class: 'mini' });
-    if (mini.tagName === 'IMG') mini.addEventListener('error', () => mini.replaceWith(h('div', { class: 'mini' })));
-    container.appendChild(h('div', { class: 'strip-row', 'data-job': job.id },
-      mini,
-      h('div', { class: 'grow' },
-        h('span', { class: 'name', title: meta.name || job.filename, text: meta.name || job.filename }),
-        bar,
-        h('span', { class: 'sub', text: progressText(job) + (meta.site ? ' · ' + meta.site : '') })),
-      job.state === 'saving' ? null : h('button', { class: 'btn', text: 'Cancel', onclick: () => onCancel(job.id) })));
+    const sig = job.state;
+    let row = container.querySelector(`.strip-row[data-job="${CSS.escape(job.id)}"]`);
+    if (row && row.dataset.sig !== sig) { row.remove(); row = null; }
+    if (!row) {
+      const mini = meta.thumbnail
+        ? h('img', { class: 'mini', src: meta.thumbnail, alt: '', referrerpolicy: 'no-referrer' })
+        : h('div', { class: 'mini' });
+      if (mini.tagName === 'IMG') mini.addEventListener('error', () => mini.replaceWith(h('div', { class: 'mini' })));
+      row = h('div', { class: 'strip-row', 'data-job': job.id, 'data-sig': sig },
+        mini,
+        h('div', { class: 'grow' },
+          h('span', { class: 'name', title: meta.name || job.filename, text: meta.name || job.filename }),
+          h('div', { class: 'bar' }, h('i')),
+          h('span', { class: 'sub prog-text' })),
+        job.state === 'saving' ? null : h('button', { class: 'btn', text: 'Cancel', onclick: () => onCancel(job.id) }));
+      container.appendChild(row);
+    }
+    patchProgress(row, job, meta.site ? ' · ' + meta.site : '');
   }
 }

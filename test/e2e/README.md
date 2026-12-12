@@ -22,6 +22,7 @@ If any of these is missing, the run prints `SKIP e2e: …` and exits 0.
   1. the master card defaults to 720p and downloads an MP4 with both video and audio;
   2. closing and reopening the popup mid-download keeps the progress;
   3. clearing the list mid-download moves the job to the Downloads strip, and it still completes;
+  3b. the Cancel button stays put while progress updates (no rebuild under the pointer) and stops the job, with no file saved;
   4. a source whose formats are all ciphered renders as a locked card;
   5. the junk filter hides the 5 s clip and shows "1 hidden";
   6. Force detection re-probes a playlist that failed.

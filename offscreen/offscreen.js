@@ -9,6 +9,7 @@
  *                    alive for the whole download.
  *   hls.cancel     — abort an in-progress job (fetch or mux phase)
  *   hls.revoke     — release a finished blob URL once the browser saved it
+ *   hls.status     — reply {ok, active: [requestId…]} (the SW fails jobs missing here)
  *
  * Sends to the service worker:
  *   hls.progress   — {requestId, done, total, bytes} | {requestId, phase}
@@ -65,6 +66,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const ctrl = activeDownloads.get(message.requestId);
     if (ctrl) ctrl.abort();
     sendResponse({ ok: true });
+    return false;
+  }
+
+  if (type === 'hls.status') {
+    sendResponse({ ok: true, active: [...activeDownloads.keys()] });
     return false;
   }
 

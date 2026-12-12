@@ -7,7 +7,7 @@ function memStore() {
   return {
     data,
     async get(keys) {
-      if (keys == null) return { ...data };
+      if (keys == null) return structuredClone(data); // chrome.storage returns copies
       const ks = Array.isArray(keys) ? keys : [keys];
       const out = {};
       for (const k of ks) if (k in data) out[k] = structuredClone(data[k]);
@@ -220,4 +220,68 @@ test('rehydrate after SW restart: restores jobs, re-polls direct, starts queued'
   assert.equal(act[0].sourceId, 's2');
   assert.equal(act[0].state, 'running');
   assert.equal(calls2.download.length, 1);
+});
+
+/** Three queued direct jobs written straight to storage (as after a SW restart). */
+async function seedQueued(deps, n) {
+  for (let i = 1; i <= n; i++) {
+    const req = direct(i);
+    await deps.storage.set({ ['job:j' + i]: {
+      id: 'j' + i, seq: i, createdAt: 1000 + i, kind: 'direct', sourceId: req.sourceId, tabId: 1,
+      option: req.option, mode: 'av', filename: req.filename, saveAs: false, meta: req.meta,
+      request: req, state: 'queued', progress: { done: 0, total: 0, bytes: 0 },
+      downloadId: null, blobUrl: null, sizeBytes: null, error: null,
+    } });
+  }
+}
+
+test('a failing start never makes the pump start another job twice', async () => {
+  const { q, deps, calls } = setup({ maxConcurrent: 4 });
+  const real = deps.downloads.download;
+  deps.downloads.download = async (opts) => {
+    if (opts.url.endsWith('/1.mp4')) { calls.download.push(opts); throw new Error('boom'); }
+    return real(opts);
+  };
+  await seedQueued(deps, 3);
+  await q.rehydrate();
+  const urls = calls.download.map((o) => o.url);
+  assert.deepEqual(urls, ['https://x.test/1.mp4', 'https://x.test/2.mp4', 'https://x.test/3.mp4']);
+  assert.deepEqual(await states(q), { s2: 'running', s3: 'running' });
+});
+
+test('pump() starts queued jobs after maxConcurrent is raised', async () => {
+  const settings = { maxConcurrent: 1 };
+  const { q, deps, calls } = setup();
+  deps.getSettings = async () => ({ notify: true, keepHistory: true, ...settings });
+  await q.enqueue(direct(1)); await q.enqueue(direct(2));
+  assert.equal(calls.download.length, 1);
+  settings.maxConcurrent = 3;
+  await q.pump();
+  assert.deepEqual(await states(q), { s1: 'running', s2: 'running' });
+});
+
+test('reconcileHls fails busy hls jobs the offscreen document no longer runs', async () => {
+  const { q } = setup();
+  await q.enqueue(hls(1));
+  const [job] = await q.listActive();
+  // Started just now: within the grace period, left alone.
+  await q.reconcileHls([], job.startedAt + 1000);
+  assert.deepEqual(await states(q), { h1: 'running' });
+  // Still running in offscreen: left alone.
+  await q.reconcileHls([job.id], job.startedAt + 60_000);
+  assert.deepEqual(await states(q), { h1: 'running' });
+  // Lost: failed, with history.
+  await q.reconcileHls([], job.startedAt + 60_000);
+  assert.deepEqual(await states(q), {});
+  const [entry] = await q.getHistory();
+  assert.equal(entry.ok, false);
+  assert.match(entry.error, /stopped unexpectedly/);
+});
+
+test('notify gets the downloadId of the finished job', async () => {
+  const { q, calls, deps } = setup();
+  deps.notify = (title, msg, jobId, downloadId) => calls.notify.push({ jobId, downloadId });
+  await q.enqueue(direct(1));
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  assert.equal(calls.notify[0].downloadId, 100);
 });

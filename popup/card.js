@@ -101,13 +101,11 @@ export function renderCard(source, view, ctx) {
       h('button', { class: 'link-btn', text: view.whyOpen ? 'Hide' : 'Why?', onclick: () => a.toggleWhy(source.id) })));
     if (view.whyOpen) body.appendChild(h('div', { class: 'why', text: source.locked.hint }));
   } else if (job) {
-    const frac = progressFraction(job);
-    const bar = h('div', { class: 'bar' + (frac == null ? ' indet' : '') }, h('i'));
-    if (frac != null) bar.firstChild.style.width = Math.round(frac * 100) + '%';
-    body.appendChild(bar);
+    body.appendChild(h('div', { class: 'bar' }, h('i')));
     body.appendChild(h('div', { class: 'state-line' },
-      h('span', { class: 'grow', text: (job.mode === 'audio' ? 'Audio · ' : '') + progressText(job) }),
+      h('span', { class: 'grow prog-text' }),
       job.state === 'saving' ? null : h('button', { class: 'btn', text: 'Cancel', onclick: () => a.cancel(job.id) })));
+    patchProgress(body, job);
   } else if (view.confirming && option) {
     body.appendChild(h('div', { class: 'state-line' },
       h('span', { class: 'grow confirm', text: (sizeLabel(option) || optionLabel(option)) + ' — continue?' }),
@@ -165,6 +163,22 @@ export function renderCard(source, view, ctx) {
   if (view.detailsOpen && !source.locked) body.appendChild(detailsEl(source, option, a));
 
   return h('div', { class: 'card', role: 'listitem', 'data-id': source.id }, thumbEl(source), body);
+}
+
+/**
+ * Update a card's (or strip row's) progress bar and text in place. Progress
+ * ticks use this instead of a rebuild, so the Cancel button under the
+ * pointer or keyboard focus survives.
+ */
+export function patchProgress(root, job, suffix = '') {
+  const bar = root.querySelector('.bar');
+  const text = root.querySelector('.prog-text');
+  if (bar) {
+    const frac = progressFraction(job);
+    bar.classList.toggle('indet', frac == null);
+    bar.firstChild.style.width = frac == null ? '' : Math.round(frac * 100) + '%';
+  }
+  if (text) text.textContent = (job.mode === 'audio' ? 'Audio · ' : '') + progressText(job) + suffix;
 }
 
 /** True when starting this option should ask first (very large HLS). */

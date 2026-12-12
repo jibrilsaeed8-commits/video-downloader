@@ -5,7 +5,7 @@
  * views are loaded on demand.
  */
 
-import { renderCard, needsConfirm } from './card.js';
+import { renderCard, needsConfirm, patchProgress } from './card.js';
 import { renderStrip } from './strip.js';
 import { closeIfDetached, closePopover } from './popover.js';
 
@@ -197,7 +197,8 @@ function render() {
   for (const source of state.sources) {
     seen.add(source.id);
     const view = { ...viewOf(source.id), job: jobForSource(source.id) };
-    const sig = JSON.stringify([source, view, state.settings.showFinished]);
+    // Progress ticks don't rebuild the card (see patchProgress).
+    const sig = JSON.stringify([source, { ...view, job: view.job && { ...view.job, progress: null } }, state.settings.showFinished]);
     let node = cards.querySelector(`.card[data-id="${CSS.escape(source.id)}"]`);
     // Don't rebuild a card while its title is being edited.
     if (!node || (cardSig.get(source.id) !== sig && !(viewOf(source.id).renaming && node.querySelector('.title-input')))) {
@@ -205,6 +206,8 @@ function render() {
       if (node) node.replaceWith(fresh); else cards.appendChild(fresh);
       node = fresh;
       cardSig.set(source.id, sig);
+    } else if (view.job) {
+      patchProgress(node, view.job);
     }
     // Keep DOM order equal to the sorted order.
     if (prev ? prev.nextElementSibling !== node : cards.firstElementChild !== node) {

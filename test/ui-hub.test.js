@@ -85,3 +85,18 @@ test('disconnected port is dropped without throwing', async () => {
   assert.doesNotThrow(() => hub.jobChanged({ id: 'y' }));
   assert.equal(hub.portCount(), 0);
 });
+
+test('jobChanged during subscribe arrives after the snapshot, never before', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const hub = createHub({
+    getTabState: async () => ({ sources: [], hiddenCount: 0 }),
+    listJobs: async () => { await gate; return [{ id: 'j1', state: 'running' }]; },
+  });
+  const p = fakePort();
+  const sub = hub.subscribe(p, 1);
+  hub.jobChanged({ id: 'j1', state: 'done' }); // finishes while the snapshot is being read
+  release();
+  await sub;
+  assert.deepEqual(p.sent.map((m) => m.type + (m.job ? ':' + m.job.state : '')), ['snapshot', 'jobChanged:done']);
+});
