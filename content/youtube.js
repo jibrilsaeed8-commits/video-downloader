@@ -15,6 +15,11 @@
       extractor: true,
     };
     if (partial.note != null) entry.note = partial.note;
+    // Card metadata (see background/sources.js)
+    ['videoId', 'title', 'thumbnail', 'duration', 'width', 'height', 'bitrateKbps',
+      'container', 'group', 'ciphered'].forEach(function (k) {
+      if (partial[k] != null) entry[k] = partial[k];
+    });
     try {
       chrome.runtime.sendMessage({ type: 'addCapture', entry: entry });
     } catch (_) {
@@ -87,6 +92,18 @@
     }
   }
 
+  var CONTAINERS = { 'video/mp4': 'MP4', 'video/webm': 'WEBM', 'audio/mp4': 'M4A', 'audio/webm': 'WEBM' };
+
+  /** Thumbnail closest to 320px wide. */
+  function pickThumb(list) {
+    if (!Array.isArray(list) || !list.length) return null;
+    var best = list[0];
+    list.forEach(function (t) {
+      if (Math.abs((t.width || 0) - 320) < Math.abs((best.width || 0) - 320)) best = t;
+    });
+    return best.url || null;
+  }
+
   /** "1080p · video only", "audio only", "720p" (muxed) */
   function formatLabel(fmt, muxed) {
     var mime = (fmt.mimeType || '').split(';')[0];
@@ -113,15 +130,25 @@
     if (!streamingData) return; // member-only / age-restricted / paywalled
 
     var baseTitle = videoDetails.title || document.title;
+    var meta = {
+      videoId: videoId || null,
+      title: videoDetails.title || null,
+      thumbnail: pickThumb(videoDetails.thumbnail && videoDetails.thumbnail.thumbnails),
+      duration: videoDetails.lengthSeconds ? +videoDetails.lengthSeconds : null,
+    };
+    function withMeta(o) {
+      for (var k in meta) if (meta[k] != null) o[k] = meta[k];
+      return o;
+    }
 
     // Live HLS
     if (streamingData.hlsManifestUrl) {
-      sendEntry({
+      sendEntry(withMeta({
         url: streamingData.hlsManifestUrl,
         kind: 'hls',
         source: 'youtube',
         pageTitle: baseTitle + ' - HLS (live)',
-      });
+      }));
     }
 
     function emit(fmt, muxed) {
@@ -129,26 +156,36 @@
       var itag = fmt.itag || '';
       var label = formatLabel(fmt, muxed);
 
+      var mime = (fmt.mimeType || '').split(';')[0];
+      var fields = {
+        width: fmt.width || null,
+        height: fmt.height || null,
+        bitrateKbps: fmt.bitrate ? Math.round(fmt.bitrate / 1000) : null,
+        container: CONTAINERS[mime] || null,
+        group: muxed ? 'av' : (mime.indexOf('audio/') === 0 ? 'audio' : 'video'),
+      };
+
       if (fmt.url) {
         // Clear URL — directly downloadable (no cipher)
-        sendEntry({
+        sendEntry(withMeta(Object.assign({
           url: fmt.url,
           kind: 'progressive',
-          contentType: (fmt.mimeType || '').split(';')[0] || null,
+          contentType: mime || null,
           contentLength: fmt.contentLength ? parseInt(fmt.contentLength, 10) : null,
           source: 'youtube',
           pageTitle: baseTitle + ' - ' + label + ' (itag ' + itag + ')',
-        });
+        }, fields)));
       } else if (fmt.signatureCipher || fmt.cipher) {
         // Ciphered stream — cannot be downloaded without running the JS player
-        sendEntry({
+        sendEntry(withMeta(Object.assign({
           url: 'youtube://ciphered/' + videoId + '/' + itag,
           kind: 'ciphered',
+          ciphered: true,
           source: 'youtube',
           pageTitle: 'YouTube ciphered stream — itag ' + itag + ' ' + label,
           note: 'YouTube ciphered streams require running their JS player\'s ' +
             'signature decipher. Use yt-dlp from the command line for these.',
-        });
+        }, fields)));
       }
       // formats with neither url nor cipher (e.g. DRM-only) are silently skipped
     }
@@ -169,6 +206,11 @@
     try {
       processPlayerResponse(e.data.playerResponse);
     } catch (_) { /* swallow */ }
+  });
+
+  // ─── Force detection ──────────────────────────────────────────────────────
+  chrome.runtime.onMessage.addListener(function (msg) {
+    if (msg && msg.type === 'vdl.rescan') window.postMessage({ source: 'vdl-yt-req' }, '*');
   });
 
   // ─── Initial run ──────────────────────────────────────────────────────────

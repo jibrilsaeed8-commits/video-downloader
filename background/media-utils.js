@@ -108,3 +108,19 @@ export function upgradedKind(existing, incoming) {
   const b = KIND_RANK[incoming.kind] ?? 0;
   return b > a ? incoming.kind : null;
 }
+
+/**
+ * Merge a re-sent capture into the stored one: fill fields that are still
+ * null/undefined, keep existing values, and upgrade `kind` if more specific.
+ * @returns {object} a new object
+ */
+export function mergeCapture(existing, incoming) {
+  const out = { ...existing };
+  for (const [k, v] of Object.entries(incoming)) {
+    if (k === 'kind' || k === 'id') continue;
+    if ((out[k] === null || out[k] === undefined) && v !== null && v !== undefined) out[k] = v;
+  }
+  const kind = upgradedKind(existing, incoming);
+  if (kind) out.kind = kind;
+  return out;
+}

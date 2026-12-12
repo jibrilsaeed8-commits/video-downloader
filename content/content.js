@@ -3,7 +3,7 @@
 
   // ─── Dedup set ────────────────────────────────────────────────────────────
   const SEEN_CAP = 2000;
-  const seen = new Set();
+  const seen = new Map(); // url → whether the sent capture had a duration
 
   // ─── URL filter ──────────────────────────────────────────────────────────
   function isValidUrl(url) {
@@ -18,12 +18,28 @@
     return true;
   }
 
+  // ─── Page thumbnail (poster → og:image → twitter:image) ───────────────────
+  function metaContent(sel) {
+    const m = document.querySelector(sel);
+    return m && m.content ? m.content : null;
+  }
+  function pageThumb(el) {
+    if (el && el.poster) return el.poster;
+    return metaContent('meta[property="og:image"]') || metaContent('meta[name="twitter:image"]');
+  }
+  function durationOf(el) {
+    return el && el.tagName === 'VIDEO' && isFinite(el.duration) && el.duration > 0 ? el.duration : null;
+  }
+
   // ─── Send a URL to the service worker ────────────────────────────────────
-  function sendUrl(url) {
+  // Re-sent once when its duration becomes known; the SW merges the fields.
+  function sendUrl(url, el) {
     if (!isValidUrl(url)) return;
-    if (seen.has(url)) return;
+    const duration = durationOf(el);
+    const prev = seen.get(url);
+    if (prev !== undefined && (prev || duration == null)) return;
     if (seen.size >= SEEN_CAP) seen.clear();
-    seen.add(url);
+    seen.set(url, duration != null);
     try {
       chrome.runtime.sendMessage({
         type: 'addCapture',
@@ -36,11 +52,34 @@
           pageTitle: document.title,
           source: 'dom',
           extractor: false,
+          thumbnail: pageThumb(el),
+          duration,
         },
-      });
+      }).catch(() => {});
     } catch (_) {
       // Extension may be reloaded — swallow silently
     }
+  }
+
+  // ─── Main video: the largest visible <video> ─────────────────────────────
+  let lastMain = '';
+  function reportMainVideo() {
+    let best = null;
+    let bestArea = 0;
+    document.querySelectorAll('video').forEach(function (v) {
+      const r = v.getBoundingClientRect();
+      const area = Math.max(0, r.width) * Math.max(0, r.height);
+      if (area > bestArea) { best = v; bestArea = area; }
+    });
+    if (!best) return;
+    const src = isValidUrl(best.currentSrc) ? best.currentSrc : null;
+    const mainVideo = { src, duration: durationOf(best), area: Math.round(bestArea) };
+    const key = JSON.stringify(mainVideo);
+    if (key === lastMain) return;
+    lastMain = key;
+    try {
+      chrome.runtime.sendMessage({ type: 'pageMeta', mainVideo }).catch(() => {});
+    } catch (_) { /* extension reloaded */ }
   }
 
   // ─── Scan all video/source elements ──────────────────────────────────────
@@ -49,14 +88,15 @@
     elements.forEach(function (el) {
       if (el.tagName === 'VIDEO') {
         // currentSrc is the resolved URL the browser chose from <source> children
-        if (el.currentSrc) sendUrl(el.currentSrc);
+        if (el.currentSrc) sendUrl(el.currentSrc, el);
         // Also check the src attribute/property directly
-        if (el.src) sendUrl(el.src);
+        if (el.src) sendUrl(el.src, el);
       } else if (el.tagName === 'SOURCE') {
         // el.src getter returns absolute URL (resolved against <base> if any)
-        if (el.src) sendUrl(el.src);
+        if (el.src) sendUrl(el.src, el.closest('video'));
       }
     });
+    reportMainVideo();
   }
 
   // ─── Throttle (leading + trailing) ───────────────────────────────────────
@@ -111,6 +151,20 @@
       typeof e.data.url === 'string'
     ) {
       sendUrl(e.data.url);
+    }
+  });
+
+  // Duration becomes known at loadedmetadata (doesn't bubble: use capture).
+  document.addEventListener('loadedmetadata', function (e) {
+    if (e.target && e.target.tagName === 'VIDEO') scanDom();
+  }, true);
+
+  // ─── Force detection (popup → SW → every frame) ──────────────────────────
+  chrome.runtime.onMessage.addListener(function (msg) {
+    if (msg && msg.type === 'vdl.rescan') {
+      seen.clear();
+      lastMain = '';
+      scanDom();
     }
   });
 

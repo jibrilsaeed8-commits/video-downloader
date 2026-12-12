@@ -36,7 +36,12 @@
       window.postMessage({
         source: 'vdl-yt',
         playerResponse: {
-          videoDetails: pr.videoDetails ? { videoId: pr.videoDetails.videoId, title: pr.videoDetails.title } : null,
+          videoDetails: pr.videoDetails ? {
+            videoId: pr.videoDetails.videoId,
+            title: pr.videoDetails.title,
+            lengthSeconds: pr.videoDetails.lengthSeconds,
+            thumbnail: pr.videoDetails.thumbnail || null,
+          } : null,
           streamingData: pr.streamingData || null,
         },
       }, '*');

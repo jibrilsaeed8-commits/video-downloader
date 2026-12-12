@@ -15,6 +15,10 @@
       extractor: true,
     };
     if (partial.note != null) entry.note = partial.note;
+    ['videoId', 'title', 'thumbnail', 'duration', 'width', 'height', 'bitrateKbps',
+      'container', 'group'].forEach(function (k) {
+      if (partial[k] != null) entry[k] = partial[k];
+    });
     try {
       chrome.runtime.sendMessage({ type: 'addCapture', entry: entry });
     } catch (_) {
@@ -62,23 +66,50 @@
     }
   }
 
+  /** Vimeo thumbs: {"640": url, "960": url, base: url} → closest to 640. */
+  function pickThumb(thumbs) {
+    if (!thumbs || typeof thumbs !== 'object') return null;
+    if (thumbs['640']) return thumbs['640'];
+    var best = null, bestD = Infinity;
+    Object.keys(thumbs).forEach(function (k) {
+      var w = parseInt(k, 10);
+      if (!isNaN(w) && Math.abs(w - 640) < bestD) { bestD = Math.abs(w - 640); best = thumbs[k]; }
+    });
+    return best || thumbs.base || null;
+  }
+
   // ─── Emit streams from a parsed config ────────────────────────────────────
 
   function emitFromConfig(config) {
     if (!config || !config.request || !config.request.files) return;
     var files = config.request.files;
+    var video = config.video || {};
+    var meta = {
+      videoId: video.id != null ? String(video.id) : null,
+      title: video.title || null,
+      thumbnail: pickThumb(video.thumbs),
+      duration: typeof video.duration === 'number' ? video.duration : null,
+    };
+    function withMeta(o) {
+      for (var k in meta) if (meta[k] != null) o[k] = meta[k];
+      return o;
+    }
 
     // Progressive streams
     var progressive = files.progressive;
     if (Array.isArray(progressive)) {
       progressive.forEach(function (f) {
         if (!f || !f.url) return;
-        sendEntry({
+        sendEntry(withMeta({
           url: f.url,
           kind: 'progressive',
           source: 'vimeo',
           pageTitle: document.title + (f.height ? ' - ' + f.height + 'p' : ''),
-        });
+          width: f.width || null,
+          height: f.height || null,
+          group: 'av',
+          container: 'MP4',
+        }));
       });
     }
 
@@ -89,12 +120,12 @@
       for (var i = 0; i < hlsKeys.length; i++) {
         var cdn = hls.cdns[hlsKeys[i]];
         if (cdn && cdn.url) {
-          sendEntry({
+          sendEntry(withMeta({
             url: cdn.url,
             kind: 'hls',
             source: 'vimeo',
             pageTitle: document.title + ' - HLS',
-          });
+          }));
           break;
         }
       }
@@ -107,12 +138,12 @@
       for (var j = 0; j < dashKeys.length; j++) {
         var dashCdn = dash.cdns[dashKeys[j]];
         if (dashCdn && dashCdn.url) {
-          sendEntry({
+          sendEntry(withMeta({
             url: dashCdn.url,
             kind: 'dash',
             source: 'vimeo',
             pageTitle: document.title + ' - DASH',
-          });
+          }));
           break;
         }
       }
@@ -207,6 +238,10 @@
     subtree: true,
     childList: true,
     characterData: true,
+  });
+
+  chrome.runtime.onMessage.addListener(function (msg) {
+    if (msg && msg.type === 'vdl.rescan') runExtraction();
   });
 
   // ─── Initial run ──────────────────────────────────────────────────────────

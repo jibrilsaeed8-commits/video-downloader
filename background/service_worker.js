@@ -4,7 +4,7 @@ import {
   isExtractorOwned,
   dedupKey,
   resolveKind,
-  upgradedKind,
+  mergeCapture,
 } from './media-utils.js';
 
 // =============================================================================
@@ -265,6 +265,10 @@ chrome.downloads.onChanged.addListener(async (delta) => {
   }
 });
 
+/** Optional capture fields content scripts may send (card metadata). */
+const CARD_FIELDS = ['videoId', 'title', 'thumbnail', 'duration', 'width', 'height',
+  'bitrateKbps', 'container', 'group', 'ciphered'];
+
 // =============================================================================
 // 2. State
 // =============================================================================
@@ -331,12 +335,14 @@ const addCapture = (tabId, entry) => {
   const key = dedupKey(entry.url);
   const existing = entries.find((e) => dedupKey(e.url) === key);
   if (existing) {
-    const kind = upgradedKind(existing, entry);
-    if (kind) {
-      existing.kind = kind;
-      if (entry.contentType && !existing.contentType) existing.contentType = entry.contentType;
+    // Re-sent capture: fill in fields that arrived later (duration, thumb…)
+    // and upgrade kind if more specific.
+    const merged = mergeCapture(existing, entry);
+    if (JSON.stringify(merged) !== JSON.stringify(existing)) {
+      entries[entries.indexOf(existing)] = merged;
       updateBadge(tabId);
       persistDebounced(tabId);
+      tabChanged(tabId);
     }
     return;
   }
@@ -350,7 +356,42 @@ const addCapture = (tabId, entry) => {
 
   updateBadge(tabId);
   persistDebounced(tabId);
+  tabChanged(tabId);
 };
+
+/**
+ * Hook: a tab's captures or page meta changed. Wired to the popup hub in
+ * the ui-port section.
+ * @param {number} tabId
+ */
+function tabChanged(tabId) { /* replaced by ui hub wiring */ void tabId; }
+
+// -----------------------------------------------------------------------------
+// Page meta per tab: main <video>, favicon, title (for cards & smart sort)
+// -----------------------------------------------------------------------------
+
+/** @type {Map<number, {mainVideo: object|null, favicon: string|null, pageTitle: string|null}>} */
+const pageMetaMap = new Map();
+
+function getMeta(tabId) {
+  if (!pageMetaMap.has(tabId)) pageMetaMap.set(tabId, { mainVideo: null, favicon: null, pageTitle: null });
+  return pageMetaMap.get(tabId);
+}
+
+function setMeta(tabId, patch) {
+  const m = { ...getMeta(tabId), ...patch };
+  if (JSON.stringify(m) === JSON.stringify(getMeta(tabId))) return;
+  pageMetaMap.set(tabId, m);
+  chrome.storage.session.set({ [`meta:${tabId}`]: m });
+  tabChanged(tabId);
+}
+
+/** Keep the larger main video; same src replaces (duration may be newer). */
+function mergeMainVideo(prev, next) {
+  if (!prev || !next) return next || prev;
+  if (prev.src && prev.src === next.src) return next;
+  return (next.area || 0) >= (prev.area || 0) ? next : prev;
+}
 
 /**
  * Clear all captures for a tab, update badge and storage.
@@ -358,6 +399,9 @@ const addCapture = (tabId, entry) => {
  */
 const clearTab = (tabId) => {
   captureMap.set(tabId, []);
+  pageMetaMap.delete(tabId);
+  chrome.storage.session.remove(`meta:${tabId}`);
+  tabChanged(tabId);
   updateBadge(tabId);
   // Write immediately (no debounce needed for a clear)
   if (debounceTimers.has(tabId)) {
@@ -428,6 +472,7 @@ chrome.webRequest.onResponseStarted.addListener(
       .then((tab) => {
         entry.pageUrl = tab.url || null;
         entry.pageTitle = tab.title || null;
+        setMeta(tabId, { favicon: tab.favIconUrl || null, pageTitle: tab.title || null });
       })
       .catch(() => { /* tab gone or prerender — keep nulls */ })
       .finally(() => addCapture(tabId, entry));
@@ -447,7 +492,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     clearTimeout(debounceTimers.get(tabId));
     debounceTimers.delete(tabId);
   }
-  chrome.storage.session.remove(`captures:${tabId}`);
+  chrome.storage.session.remove([`captures:${tabId}`, `meta:${tabId}`]);
+  pageMetaMap.delete(tabId);
 });
 
 // Clear captures on top-frame navigation (new page)
@@ -500,6 +546,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
+  if (type === 'pageMeta') {
+    const tabId = sender.tab && sender.tab.id;
+    if (tabId == null || !message.mainVideo || typeof message.mainVideo !== 'object') {
+      sendResponse({ ok: false });
+      return false;
+    }
+    const mv = message.mainVideo;
+    const clean = {
+      src: typeof mv.src === 'string' ? mv.src : null,
+      duration: typeof mv.duration === 'number' ? mv.duration : null,
+      area: typeof mv.area === 'number' ? mv.area : 0,
+    };
+    setMeta(tabId, { mainVideo: mergeMainVideo(getMeta(tabId).mainVideo, clean) });
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (type === 'addCapture') {
     const tabId = message.tabId != null ? message.tabId : sender.tab?.id;
     if (tabId == null) {
@@ -526,6 +589,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       extractor: partial.extractor != null ? partial.extractor : false,
       note: partial.note != null ? partial.note : undefined,
     };
+    // Card metadata from content scripts (see background/sources.js)
+    for (const k of CARD_FIELDS) {
+      if (partial[k] != null) entry[k] = partial[k];
+    }
+    if (sender.tab && sender.tab.favIconUrl) {
+      setMeta(tabId, { favicon: sender.tab.favIconUrl, pageTitle: sender.tab.title || null });
+    }
 
     addCapture(tabId, entry);
     sendResponse({ ok: true, id: entry.id });
@@ -606,6 +676,11 @@ const restoreFromSession = async () => {
   }
 
   for (const [key, value] of Object.entries(all)) {
+    if (key.startsWith('meta:')) {
+      const metaTab = parseInt(key.slice('meta:'.length), 10);
+      if (!isNaN(metaTab) && value && !pageMetaMap.has(metaTab)) pageMetaMap.set(metaTab, value);
+      continue;
+    }
     if (!key.startsWith('captures:')) continue;
     const tabId = parseInt(key.slice('captures:'.length), 10);
     if (isNaN(tabId)) continue;
