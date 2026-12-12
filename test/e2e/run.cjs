@@ -220,6 +220,35 @@ function streams(file) {
       await popup.close();
       await flaky.page.close();
     });
+    await check('7. CDN that needs the page Referer: one merged HLS card + MP4 file both download', async () => {
+      const strict = await openPage('strict.html');
+      await strict.page.waitForTimeout(1500);
+      const popup = await openPopup(strict.tabId);
+      const hlsCard = '.card:has(.badge.hls)';
+      await popup.waitForSelector(hlsCard + ' .split .main', { timeout: 15000 });
+      expect((await popup.$$(hlsCard)).length === 1, 'the two quality playlists should be one card');
+      await popup.click(hlsCard + ' .select');
+      const qualities = await popup.$$eval('.pop[role=listbox] .item', (els) => els.map((e) => e.textContent).join(' | '));
+      expect(/360/.test(qualities) && /720/.test(qualities), 'listbox should offer 360p and 720p, got: ' + qualities);
+      await popup.keyboard.press('Escape');
+
+      let before = files().length;
+      await popup.click(hlsCard + ' .split .main');
+      await waitFor(async () => /Downloaded/.test(await popup.$eval(hlsCard, (c) => c.innerText).catch(() => '')), 60000, 'HLS Downloaded');
+      await waitFor(() => files().length > before, 10000, 'HLS file on disk');
+
+      const fileCard = '.card:has(.badge.file)';
+      await popup.waitForSelector(fileCard + ' .split .main', { timeout: 5000 });
+      before = files().length;
+      await popup.click(fileCard + ' .split .main');
+      await waitFor(async () => {
+        if (await popup.$(fileCard + ' .err')) throw new Error('file download failed: ' + await popup.$eval(fileCard + ' .err', (e) => e.textContent));
+        return /Downloaded/.test(await popup.$eval(fileCard, (c) => c.innerText).catch(() => ''));
+      }, 30000, 'file Downloaded');
+      await waitFor(() => files().length > before, 10000, 'MP4 file on disk');
+      await popup.close();
+      await strict.page.close();
+    });
   } finally {
     await ctx.close();
     server.close();

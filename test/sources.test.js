@@ -217,3 +217,45 @@ test('effectiveFilename: audio keeps a WEBM container as .webm', async () => {
   assert.equal(effectiveFilename(src, { container: 'M4A', group: 'audio' }, 'audio'), 'Song.m4a');
   assert.equal(effectiveFilename({ kind: 'hls', title: 'S' }, { container: 'MP4' }, 'audio'), 'S.m4a');
 });
+
+// Sites that publish one master per quality (one variant each): one card.
+const qMaster = (q, h, bw, dur = 840) => ({
+  ok: true, kind: 'master', duration: dur, encrypted: false, live: false, segments: 84,
+  variants: [{ url: `https://cdn.test/${q}/index.m3u8`, width: Math.round(h * 16 / 9), height: h, bandwidth: bw, audioUrl: null, hasAudio: true }],
+  audioOnly: [],
+});
+
+test('one-quality masters of the same video merge into one card', () => {
+  const urls = ['240', '720', '1080'].map((q) => `https://cdn.test/${q}/master.m3u8`);
+  const hls = {
+    [urls[0]]: qMaster('240', 240, 1_000_000),
+    [urls[1]]: qMaster('720', 720, 4_000_000, 840.4),
+    [urls[2]]: qMaster('1080', 1080, 8_000_000, 839.8),
+  };
+  const caps = urls.map((url) => cap({ url, kind: 'hls' }));
+  const { sources } = buildSources(caps, ctx({ hls }));
+  assert.equal(sources.length, 1);
+  assert.deepEqual(sources[0].options.map((o) => o.height).sort((a, b) => a - b), [240, 720, 1080]);
+  assert.equal(sources[0].options.find((o) => o.id === sources[0].defaultOption).height, 1080);
+  assert.equal(sources[0].urls.length, 3);
+  // Same id whatever order the probes land in (renames/hidden key on it).
+  const again = buildSources(caps, ctx({ hls: { [urls[2]]: hls[urls[2]], [urls[0]]: hls[urls[0]], [urls[1]]: hls[urls[1]] } }));
+  assert.equal(again.sources[0].id, sources[0].id);
+});
+
+test('hls streams of different lengths stay separate cards', () => {
+  const a = 'https://cdn.test/a/master.m3u8';
+  const b = 'https://cdn.test/b/master.m3u8';
+  const { sources } = buildSources([cap({ url: a, kind: 'hls' }), cap({ url: b, kind: 'hls' })],
+    ctx({ hls: { [a]: qMaster('a', 720, 4_000_000, 840), [b]: qMaster('b', 720, 4_000_000, 300) } }));
+  assert.equal(sources.length, 2);
+});
+
+test('an unprobed or failed hls is not merged into a probed one', () => {
+  const a = 'https://cdn.test/a/master.m3u8';
+  const b = 'https://cdn.test/b/master.m3u8';
+  const { sources } = buildSources([cap({ url: a, kind: 'hls' }), cap({ url: b, kind: 'hls' })],
+    ctx({ hls: { [a]: qMaster('a', 720, 4_000_000) } }));
+  assert.equal(sources.length, 2);
+  assert.ok(sources.some((s) => s.probing));
+});

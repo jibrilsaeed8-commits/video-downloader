@@ -21,10 +21,11 @@ import {
 } from './media-utils.js';
 import { buildSources, effectiveFilename } from './sources.js';
 import { probeHls } from './hls-probe.js';
-import { createQueue } from './downloads.js';
+import { createQueue, usesOffscreen } from './downloads.js';
 import { createHub } from './ui-hub.js';
 import { loadSettings, saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
 import { joinDownloadPath } from './filename-core.js';
+import { createRefererRules } from './referer.js';
 
 const BADGE_COLOR = '#2563eb';
 const BADGE_COLOR_AMBER = '#d97706';
@@ -120,6 +121,10 @@ function persistCaptures(tabId) {
   }, PERSIST_MS));
 }
 
+// CDNs that refuse requests without the site's Referer (HTTP 412/403) get
+// it on the extension's own requests; see referer.js.
+const referers = createRefererRules(chrome.declarativeNetRequest);
+
 function addCapture(tabId, entry) {
   if (!captureMap.has(tabId)) captureMap.set(tabId, []);
   const entries = captureMap.get(tabId);
@@ -138,7 +143,10 @@ function addCapture(tabId, entry) {
   }
   persistCaptures(tabId);
   tabChanged(tabId);
-  if (entry.kind === 'hls' || (idx >= 0 && entries[idx].kind === 'hls')) probe(entry.url, tabId);
+  const stored = idx >= 0 ? entries[idx] : entry;
+  // The Referer rule must be in place before the probe's first request.
+  const refererReady = referers.ensure(entry.url, stored.pageUrl);
+  if (stored.kind === 'hls') refererReady.then(() => probe(entry.url, tabId));
 }
 
 /** Fetch + parse an HLS playlist once; cards fill in when it lands. */
@@ -317,7 +325,7 @@ function maybeCloseOffscreen() {
     try {
       // Inside the queue's chain: no HLS job can start between check and close.
       await queue.exclusive(async (jobs) => {
-        if (jobs.some((j) => j.kind === 'hls')) return;
+        if (jobs.some(usesOffscreen)) return;
         if (await chrome.offscreen.hasDocument()) await chrome.offscreen.closeDocument();
       });
     } catch { /* already gone */ }
@@ -339,7 +347,7 @@ async function checkHls() {
     active = reply.active;
   }
   const missing = (await queue.listActive())
-    .filter((j) => j.kind === 'hls' && !active.includes(j.id)).map((j) => j.id);
+    .filter((j) => usesOffscreen(j) && !active.includes(j.id)).map((j) => j.id);
   const firstMiss = missing.filter((id) => !hlsMissedOnce.has(id));
   hlsMissedOnce = new Set(missing);
   await queue.reconcileHls([...active, ...firstMiss]);
@@ -376,6 +384,11 @@ const queue = createQueue({
       });
       if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the job');
     },
+    async fetchFile(job) {
+      await ensureOffscreen();
+      const reply = await chrome.runtime.sendMessage({ type: 'file.download', requestId: job.id, url: job.option.url });
+      if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the download');
+    },
     async cancel(jobId) {
       await chrome.runtime.sendMessage({ type: 'hls.cancel', requestId: jobId }).catch(() => {});
     },
@@ -387,7 +400,7 @@ const queue = createQueue({
   onChange(job) {
     hub.jobChanged(job);
     ensurePolling();
-    if (job.kind === 'hls' && ['done', 'failed', 'cancelled'].includes(job.state)) maybeCloseOffscreen();
+    if (usesOffscreen(job) && ['done', 'failed', 'cancelled'].includes(job.state)) maybeCloseOffscreen();
   },
 });
 
@@ -403,7 +416,7 @@ function ensurePolling() {
       return;
     }
     if (await queue.hasPollable()) queue.pollDirect();
-    if (++tick % HLS_CHECK_TICKS === 0 && jobs.some((j) => j.kind === 'hls')) checkHls().catch(() => {});
+    if (++tick % HLS_CHECK_TICKS === 0 && jobs.some(usesOffscreen)) checkHls().catch(() => {});
   }, POLL_MS);
 }
 

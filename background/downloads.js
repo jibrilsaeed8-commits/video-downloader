@@ -16,7 +16,20 @@ const JOB_PREFIX = 'job:';
 const BUSY = new Set(['running', 'muxing']);
 /** States in which a browser download (downloadId) is in flight. */
 const HAS_DOWNLOAD = new Set(['running', 'saving']);
-/** A busy HLS job missing from the offscreen document this long after its start is lost. */
+/**
+ * Browser-download errors that mean the server refused the request. Many
+ * CDNs refuse requests without the site's Referer, which chrome.downloads
+ * can't send (and declarativeNetRequest rules don't reach); such a direct
+ * download is retried once by fetching it in the offscreen document.
+ */
+const SERVER_REFUSED = new Set(['SERVER_FAILED', 'SERVER_FORBIDDEN', 'SERVER_UNAUTHORIZED', 'SERVER_BAD_CONTENT']);
+
+/** Jobs the offscreen document is fetching: HLS streams and refused direct files. */
+export function usesOffscreen(job) {
+  return job.kind === 'hls' || Boolean(job.viaOffscreen);
+}
+
+/** A busy offscreen job missing from the offscreen document this long after its start is lost. */
 export const HLS_LOST_GRACE_MS = 15_000;
 
 /**
@@ -25,7 +38,7 @@ export const HLS_LOST_GRACE_MS = 15_000;
  * @param {{get, set, remove}} deps.local     chrome.storage.local-like
  * @param {{download, search, cancel}} deps.downloads  promise-returning
  * @param {(title: string, msg: string, jobId: string, downloadId: number|null) => void} deps.notify
- * @param {{start(job), cancel(jobId), revoke(blobUrl)}} deps.offscreen
+ * @param {{start(job), fetchFile(job), cancel(jobId), revoke(blobUrl)}} deps.offscreen
  * @param {() => Promise<object>} deps.getSettings
  * @param {(job: object) => void} [deps.onChange]
  */
@@ -154,9 +167,27 @@ export function createQueue(deps) {
     return (await allJobs()).find((j) => j.downloadId === downloadId && HAS_DOWNLOAD.has(j.state)) || null;
   }
 
+  /** Retry a refused direct download by fetching it in the offscreen document. */
+  async function fetchViaOffscreen(job) {
+    job.viaOffscreen = true;
+    job.downloadId = null;
+    job.state = 'running';
+    job.startedAt = Date.now();
+    job.progress = { done: 0, total: 0, bytes: 0 };
+    try {
+      await save(job);
+      await deps.offscreen.fetchFile(job);
+    } catch (err) {
+      await finish(job, 'failed', (err && err.message) || String(err));
+    }
+  }
+
   async function downloadEnded(job, ok, errorCode) {
-    if (job.kind === 'hls' && job.blobUrl) deps.offscreen.revoke(job.blobUrl);
+    if (job.blobUrl) deps.offscreen.revoke(job.blobUrl);
     if (ok) return finish(job, 'done');
+    if (job.kind === 'direct' && !job.viaOffscreen && SERVER_REFUSED.has(errorCode) && deps.offscreen.fetchFile) {
+      return fetchViaOffscreen(job);
+    }
     // Dismissing the Save As dialog is the user cancelling, not a failure.
     if (errorCode === 'USER_CANCELED') return finish(job, 'cancelled');
     return finish(job, 'failed', errorCode || 'Download interrupted');
@@ -193,7 +224,7 @@ export function createQueue(deps) {
   async function cancel(jobId) {
     const job = await getJob(jobId);
     if (!job) return;
-    if (job.kind === 'hls' && BUSY.has(job.state)) {
+    if (usesOffscreen(job) && BUSY.has(job.state)) {
       await deps.offscreen.cancel(job.id);
     }
     if (job.downloadId != null && HAS_DOWNLOAD.has(job.state)) {
@@ -280,14 +311,14 @@ export function createQueue(deps) {
   }
 
   /**
-   * Fail busy HLS jobs the offscreen document isn't running any more (it
+   * Fail busy offscreen jobs the offscreen document isn't running any more (it
    * crashed or was closed), so they don't hold the HLS slot forever.
    * @param {string[]} activeIds  job ids the offscreen document reports
    */
   async function reconcileHls(activeIds, now = Date.now()) {
     const active = new Set(activeIds);
     for (const job of await allJobs()) {
-      if (job.kind !== 'hls' || !BUSY.has(job.state) || active.has(job.id)) continue;
+      if (!usesOffscreen(job) || !BUSY.has(job.state) || active.has(job.id)) continue;
       if (now - (job.startedAt || 0) < HLS_LOST_GRACE_MS) continue;
       await finish(job, 'failed', 'Stream download stopped unexpectedly — try again');
     }

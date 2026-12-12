@@ -6,6 +6,9 @@
 //   /short.html     fetches short.m3u8: a 5 s media playlist (junk filter)
 //   /flaky.html     fetches flaky.m3u8, which fails twice then works
 //                   (Force detection re-probes it)
+//   /strict.html    like sites whose CDN wants the page's Referer: everything
+//                   under /strict/ answers 412 without it. Two one-quality
+//                   masters (360p, 720p - one card) and a <video> MP4 file.
 //   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
 //   a couple of seconds (time to close the popup / clear the list).
 
@@ -17,7 +20,8 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v1');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v2');
+const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
   const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd: DIR });
@@ -39,6 +43,17 @@ function build() {
   hls('sine=frequency=440:sample_rate=44100', 30, ['-c:a', 'aac', '-b:a', '96k'], 'aud', 'audio.m3u8');
   hls('testsrc=size=320x180:rate=25', 5, x264, 'short', 'short.m3u8');
   fs.copyFileSync(path.join(DIR, 'v360.m3u8'), path.join(DIR, 'flaky.m3u8'));
+  ff(['-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=44100',
+    '-t', '30', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '1M', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+    '-movflags', '+faststart', 'clip.mp4']);
+  for (const [name, res, bw, media] of [['m360', '640x360', 900000, 'v360.m3u8'], ['m720', '1280x720', 2500000, 'v720.m3u8']]) {
+    fs.writeFileSync(path.join(DIR, name + '.m3u8'), [
+      '#EXTM3U',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio.m3u8"',
+      `#EXT-X-STREAM-INF:BANDWIDTH=${bw},RESOLUTION=${res},CODECS="avc1.42c01e,mp4a.40.2",AUDIO="aud"`,
+      media,
+    ].join('\n') + '\n');
+  }
   fs.writeFileSync(path.join(DIR, 'master.m3u8'), [
     '#EXTM3U',
     '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio.m3u8"',
@@ -52,10 +67,14 @@ function build() {
   fs.writeFileSync(path.join(DIR, 'index.html'), page('E2E Master', 'master.m3u8'));
   fs.writeFileSync(path.join(DIR, 'short.html'), page('E2E Short', 'short.m3u8'));
   fs.writeFileSync(path.join(DIR, 'flaky.html'), page('E2E Flaky', 'flaky.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'strict.html'), `<!doctype html><title>E2E Strict</title><p>E2E Strict</p>
+<video src="strict/clip.mp4" preload="metadata" muted></video>
+<script>Promise.all(['strict/m360.m3u8','strict/m720.m3u8'].map(u=>fetch(u).then(r=>r.text())))
+.finally(()=>{document.title='E2E Strict loaded'});</script>`);
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 
-const TYPES = { '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t' };
+const TYPES = { '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4' };
 
 function serve() {
   let flakyHits = 0;
@@ -63,9 +82,15 @@ function serve() {
     const name = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
     const file = path.join(DIR, path.basename(name));
     if (name === 'flaky.m3u8' && ++flakyHits <= 2) { res.writeHead(503); res.end('busy'); return; }
+    if (name.startsWith('strict/') && !String(req.headers.referer || '').startsWith(STRICT_REFERER)) {
+      res.writeHead(412); res.end('referer required'); return;
+    }
     if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
     const send = () => {
-      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      res.writeHead(200, {
+        'content-type': TYPES[path.extname(file)] || 'application/octet-stream',
+        'content-length': fs.statSync(file).size,
+      });
       fs.createReadStream(file).pipe(res);
     };
     if (file.endsWith('.ts')) setTimeout(send, SEGMENT_DELAY_MS); else send();

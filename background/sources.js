@@ -190,6 +190,29 @@ function finish(source, settings) {
   return source;
 }
 
+/** HLS streams this close in length are taken to be the same video. */
+const SAME_VIDEO_SECONDS = 1;
+
+/**
+ * Some sites publish one master playlist per quality (each with a single
+ * variant). Fold probed, usable HLS cards of the same length into the first
+ * one, so the video is one card with a quality list. Mutates `groups`.
+ */
+function mergeSameVideoHls(groups) {
+  const primaries = [];
+  for (const [key, s] of groups) {
+    if (s.kind !== 'hls' || s.locked || s.probing || s.probeFailed || !s.options.length) continue;
+    if (typeof s.duration !== 'number') continue;
+    const into = primaries.find((p) => Math.abs(p.duration - s.duration) <= SAME_VIDEO_SECONDS);
+    if (!into) { primaries.push(s); continue; }
+    for (const o of s.options) if (!into.options.some((x) => x.id === o.id)) into.options.push(o);
+    for (const u of s.urls) if (!into.urls.includes(u)) into.urls.push(u);
+    if (!into.thumbnail && s.thumbnail) into.thumbnail = s.thumbnail;
+    into.foundAt = Math.min(into.foundAt, s.foundAt);
+    groups.delete(key);
+  }
+}
+
 /**
  * @param {object[]} captures  raw MediaEntry captures for one tab
  * @param {object} ctx  { settings, hls: {url: HlsInfo}, mainVideo, renames,
@@ -284,6 +307,8 @@ export function buildSources(captures, ctx) {
     if (!prev) s.options.push(o);
     else if (!prev.sizeBytes && o.sizeBytes) s.options[0] = { ...o, id: prev.id };
   }
+
+  mergeSameVideoHls(groups);
 
   const all = [];
   let hiddenCount = 0;

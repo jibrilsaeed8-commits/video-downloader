@@ -96,7 +96,7 @@ Settings from v0.1 (subfolder, parallel chunks, Ask where to save) are migrated 
 
 ## Architecture
 
-The extension has four parts. The **service worker** (`background/`) captures media URLs (`webRequest` sniffer plus content-script reports), probes HLS playlists, groups captures into one card per source (`sources.js`), and runs the download queue (`downloads.js`): direct files via `chrome.downloads`, HLS via the offscreen document, with history and notifications. The **content scripts** (`content/`) scan the DOM for `<video>` elements, hook JS-assigned `src` in the page's `MAIN` world, report the page's main video, and read Vimeo `playerConfig` / YouTube player responses. The **popup** (`popup/`, plain ES modules) subscribes to the service worker over a `ui` port and renders cards, the Downloads strip, Settings, History and "No video?". The **offscreen document** (`offscreen/`) fetches HLS segments straight into ffmpeg.wasm's virtual filesystem, muxes them (video + separate audio, or audio only), and hands a blob URL back to the queue to save.
+The extension has four parts. The **service worker** (`background/`) captures media URLs (`webRequest` sniffer plus content-script reports), probes HLS playlists, groups captures into one card per source (`sources.js`; one-quality-per-playlist HLS of the same length becomes one card), sets the site's Referer for its own requests (`referer.js`), and runs the download queue (`downloads.js`): direct files via `chrome.downloads`, HLS via the offscreen document, with history and notifications. The **content scripts** (`content/`) scan the DOM for `<video>` elements, hook JS-assigned `src` in the page's `MAIN` world, report the page's main video, and read Vimeo `playerConfig` / YouTube player responses. The **popup** (`popup/`, plain ES modules) subscribes to the service worker over a `ui` port and renders cards, the Downloads strip, Settings, History and "No video?". The **offscreen document** (`offscreen/`) fetches HLS segments straight into ffmpeg.wasm's virtual filesystem, muxes them (video + separate audio, or audio only), and hands a blob URL back to the queue to save.
 
 ---
 
@@ -113,7 +113,8 @@ The extension has four parts. The **service worker** (`background/`) captures me
 
 ## Privacy
 
-- The extension makes **no network requests of its own**. All fetches are initiated by the user (clicking Download) and go directly to the same server that served the original video.
+- The extension only talks to the servers the page itself loads video from: it reads detected HLS playlists (to list qualities) and downloads what you click. Nothing goes anywhere else.
+- Many video servers refuse requests without the site's `Referer` (HTTP 412/403). For each detected video host, a `declarativeNetRequest` session rule sets `Referer` to the page's origin (what a browser sends anyway) on the extension's **own** requests only — never on your normal browsing. Direct files those servers refuse to `chrome.downloads` are fetched in the offscreen document instead, then saved.
 - ffmpeg.wasm runs **entirely locally** in the offscreen document — no data is sent to any external service.
 - No analytics, telemetry, or third-party scripts are included.
 - `chrome.storage.local` (settings) and `chrome.storage.session` (capture cache) are used. No data leaves the browser.

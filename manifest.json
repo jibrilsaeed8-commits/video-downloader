@@ -12,7 +12,8 @@
     "offscreen",
     "activeTab",
     "webNavigation",
-    "notifications"
+    "notifications",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "<all_urls>"

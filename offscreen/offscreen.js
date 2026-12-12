@@ -10,6 +10,9 @@
  *   hls.cancel     — abort an in-progress job (fetch or mux phase)
  *   hls.revoke     — release a finished blob URL once the browser saved it
  *   hls.status     — reply {ok, active: [requestId…]} (the SW fails jobs missing here)
+ *   file.download  — fetch one direct file into a blob (for servers that refuse
+ *                    chrome.downloads without the site's Referer); reports
+ *                    through the same hls.progress / hls.finished messages
  *
  * Sends to the service worker:
  *   hls.progress   — {requestId, done, total, bytes} | {requestId, phase}
@@ -62,6 +65,25 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
+  if (type === 'file.download') {
+    const { requestId, url } = message;
+    if (activeDownloads.has(requestId) || typeof url !== 'string') {
+      sendResponse({ ok: false, error: 'bad file.download request' });
+      return false;
+    }
+    const ctrl = new AbortController();
+    activeDownloads.set(requestId, ctrl);
+    runFile(requestId, url, ctrl.signal)
+      .then((result) => finished({ requestId, ok: true, ...result }))
+      .catch((err) => {
+        const cancelled = isAbort(err) || ctrl.signal.aborted;
+        finished({ requestId, ok: false, cancelled, error: cancelled ? 'Cancelled' : (err && err.message) || String(err) });
+      })
+      .finally(() => activeDownloads.delete(requestId));
+    sendResponse({ ok: true, started: true });
+    return false;
+  }
+
   if (type === 'hls.cancel') {
     const ctrl = activeDownloads.get(message.requestId);
     if (ctrl) ctrl.abort();
@@ -90,6 +112,40 @@ function finished(msg) {
     // SW unreachable: nobody can save this blob, so free it.
     if (msg.blobUrl) URL.revokeObjectURL(msg.blobUrl);
   });
+}
+
+// ============================================================
+// file.download
+// ============================================================
+
+/** Progress messages at most this often. */
+const FILE_PROGRESS_MS = 500;
+
+/**
+ * Fetch a whole file into a blob. The service worker's declarativeNetRequest
+ * rule adds the site's Referer to this request (it can't reach chrome.downloads).
+ * @returns {Promise<{blobUrl: string, sizeBytes: number}>}
+ */
+async function runFile(requestId, url, signal) {
+  const res = await fetch(url, { signal, credentials: 'include' });
+  if (!res.ok) throw new Error('Server refused the file (HTTP ' + res.status + ')');
+  const total = Number(res.headers.get('content-length')) || 0;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  let last = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    bytes += value.length;
+    if (Date.now() - last >= FILE_PROGRESS_MS) {
+      last = Date.now();
+      chrome.runtime.sendMessage({ type: 'hls.progress', requestId, done: 0, total, bytes }).catch(() => {});
+    }
+  }
+  const blob = new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' });
+  return { blobUrl: URL.createObjectURL(blob), sizeBytes: blob.size };
 }
 
 // ============================================================

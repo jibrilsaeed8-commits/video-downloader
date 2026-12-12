@@ -1,0 +1,82 @@
+/**
+ * referer.js — many video CDNs refuse requests without the site's Referer
+ * (e.g. HTTP 412/403). The page's own requests carry it; the extension's
+ * (HLS probe, segment fetches, chrome.downloads) don't, and can't set it:
+ * Referer is a forbidden header for fetch().
+ *
+ * So for every media host we capture, a declarativeNetRequest session rule
+ * sets Referer to the page's origin — the same value a browser sends for a
+ * cross-origin request. `tabIds: [-1]` limits it to requests that don't come
+ * from a tab (service worker, offscreen document, downloads): the user's
+ * normal browsing is never touched.
+ */
+
+/** Session rules kept at most; oldest dropped first. */
+export const MAX_RULES = 100;
+
+/** "https://site/" for an http(s) page URL, else null. */
+export function refererOf(pageUrl) {
+  try {
+    const u = new URL(pageUrl);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin + '/' : null;
+  } catch {
+    return null;
+  }
+}
+
+function hostOf(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The DNR rule for one media host. */
+export function refererRule(id, host, referer) {
+  return {
+    id,
+    priority: 1,
+    action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: referer }] },
+    condition: { requestDomains: [host], tabIds: [-1] },
+  };
+}
+
+/**
+ * @param {{getSessionRules: Function, updateSessionRules: Function}} dnr
+ *        chrome.declarativeNetRequest (or a fake)
+ */
+export function createRefererRules(dnr) {
+  let chain = Promise.resolve();
+
+  async function apply(mediaUrl, pageUrl) {
+    const host = hostOf(mediaUrl);
+    const referer = refererOf(pageUrl);
+    if (!host || !referer) return;
+    const rules = await dnr.getSessionRules();
+    const mine = rules.filter((r) => r.action && r.action.type === 'modifyHeaders' &&
+      r.condition && Array.isArray(r.condition.requestDomains));
+    const existing = mine.find((r) => r.condition.requestDomains[0] === host);
+    if (existing && existing.action.requestHeaders[0].value === referer) return;
+
+    const removeRuleIds = existing ? [existing.id] : [];
+    if (!existing && mine.length >= MAX_RULES) {
+      const oldest = mine.slice().sort((a, b) => a.id - b.id).slice(0, mine.length - MAX_RULES + 1);
+      removeRuleIds.push(...oldest.map((r) => r.id));
+    }
+    const id = existing ? existing.id : rules.reduce((m, r) => Math.max(m, r.id), 0) + 1;
+    await dnr.updateSessionRules({ removeRuleIds, addRules: [refererRule(id, host, referer)] });
+  }
+
+  return {
+    /** Make sure requests the extension sends to mediaUrl's host carry pageUrl's origin as Referer. */
+    ensure(mediaUrl, pageUrl) {
+      const run = chain.then(() => apply(mediaUrl, pageUrl)).catch((err) => {
+        console.warn('[vdl] referer rule failed:', err && err.message);
+      });
+      chain = run;
+      return run;
+    },
+  };
+}
