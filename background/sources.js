@@ -107,6 +107,22 @@ function matchesMain(source, mainVideo) {
     Math.abs(mainVideo.duration - source.duration) <= MAIN_MATCH_SECONDS;
 }
 
+/**
+ * What to grab a preview frame from, for a card with no site thumbnail:
+ * a file's own URL, or an HLS stream's smallest video variant. `captureUrl`
+ * is the capture the frame is stored on. Null when there's nothing to grab.
+ * @returns {{kind: 'file'|'hls', url: string, captureUrl: string}|null}
+ */
+export function frameTarget(source) {
+  if (!source || source.locked || !source.urls || !source.urls.length) return null;
+  const video = source.options.filter((o) => (o.group === 'av' || o.group === 'video') && !o.mp3Kbps);
+  if (!video.length) return null;
+  const smallest = video.reduce((a, b) => ((b.height || Infinity) < (a.height || Infinity) ? b : a));
+  if (smallest.hlsVariantUrl) return { kind: 'hls', url: smallest.hlsVariantUrl, captureUrl: source.urls[0] };
+  if (smallest.url) return { kind: 'file', url: smallest.url, captureUrl: source.urls[0] };
+  return null;
+}
+
 /** True when a source looks like an ad/preview/tracking clip. */
 export function isJunk(source, mainVideo) {
   if (source.kind === 'fmt' || source.locked) return false;
@@ -326,7 +342,7 @@ export function buildSources(captures, ctx) {
       groups.set(key, {
         id: hash(key), kind, key,
         title: '', customName: null,
-        thumbnail: null, duration: null,
+        thumbnail: null, frame: null, duration: null,
         site: hostOf(c.pageUrl || ''), favicon: ctx.favicon || null,
         options: [], defaultOption: null, locked: null, noSound: false,
         probing: false, probeFailed: false,
@@ -336,6 +352,7 @@ export function buildSources(captures, ctx) {
     const s = groups.get(key);
     s.foundAt = Math.min(s.foundAt, c.foundAt || s.foundAt);
     if (!s.thumbnail && c.thumbnail) s.thumbnail = c.thumbnail;
+    if (!s.frame && c.frame) s.frame = c.frame;
     if (s.duration == null && typeof c.duration === 'number') s.duration = c.duration;
     if (!s.title && c.title) s.title = cleanTitle(c.title);
     if (!s.urls.includes(c.url)) s.urls.push(c.url);

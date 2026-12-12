@@ -360,3 +360,24 @@ test('effectiveFilename: MP3 options save as .mp3', () => {
   assert.equal(effectiveFilename({ kind: 'hls', title: 'Album' }, { container: 'MP3', group: 'audio', mp3Kbps: 192 }, 'audio'), 'Album.mp3');
   assert.equal(effectiveFilename({ kind: 'file', title: 'Clip' }, { container: 'MP3', group: 'audio', mp3Kbps: 128 }, 'av'), 'Clip.mp3');
 });
+
+// ---- frames for cards with no preview
+
+test('a frame grabbed for a capture becomes the card frame; a site thumbnail stays first', async () => {
+  const { sources } = buildSources([cap({ url: 'https://v.test/a.mp4', frame: 'data:image/jpeg;base64,AA' })], ctx());
+  assert.equal(sources[0].frame, 'data:image/jpeg;base64,AA');
+  assert.equal(sources[0].thumbnail, null);
+  const both = buildSources([cap({ url: 'https://v.test/b.mp4', thumbnail: 'https://v.test/p.jpg', frame: 'data:x' })], ctx()).sources[0];
+  assert.equal(both.thumbnail, 'https://v.test/p.jpg');
+  assert.equal(both.frame, 'data:x');
+});
+
+test('frameTarget: a file uses its own URL; HLS uses its smallest video variant', async () => {
+  const { frameTarget } = await import('../background/sources.js');
+  const file = buildSources([cap({ url: 'https://v.test/clip.mp4', contentLength: 9e6 })], ctx()).sources[0];
+  assert.deepEqual(frameTarget(file), { kind: 'file', url: 'https://v.test/clip.mp4', captureUrl: 'https://v.test/clip.mp4' });
+  const hlsSrc = buildSources([cap({ url: MASTER, kind: 'hls' })], ctx({ hls: { [MASTER]: masterInfo } })).sources[0];
+  assert.deepEqual(frameTarget(hlsSrc), { kind: 'hls', url: 'https://cdn.test/720.m3u8', captureUrl: MASTER });
+  assert.equal(frameTarget({ ...hlsSrc, locked: { reason: 'live' } }), null);
+  assert.equal(frameTarget({ ...file, options: [] }), null);
+});

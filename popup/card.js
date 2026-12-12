@@ -14,11 +14,24 @@ import {
 const BADGES = { fmt: 'FMT', hls: 'HLS', file: 'FILE', dash: 'DASH' };
 const LARGE_KBPS = 20000; // HLS above this asks before starting (≈ 4K)
 
-function thumbEl(source) {
+/** Site thumbnails that failed to load this session (shown as the frame instead). */
+const brokenThumbs = new Set();
+
+function thumbEl(source, a) {
   const wrap = h('div', { class: 'thumb', 'aria-hidden': 'true' });
-  if (source.thumbnail) {
-    const img = h('img', { class: 'cover', src: source.thumbnail, alt: '', referrerpolicy: 'no-referrer' });
-    img.addEventListener('error', () => { img.remove(); wrap.prepend(document.createTextNode('▶')); });
+  const site = source.thumbnail && !brokenThumbs.has(source.thumbnail) ? source.thumbnail : null;
+  const src = site || source.frame;
+  if (src) {
+    const img = h('img', { class: 'cover', src, alt: '', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', () => {
+      if (site) {
+        brokenThumbs.add(site);
+        if (source.frame) { img.src = source.frame; return; }
+        if (a && a.thumbBroken) a.thumbBroken(source.id); // ask for a frame of the video
+      }
+      img.remove();
+      wrap.prepend(document.createTextNode('▶'));
+    });
     wrap.appendChild(img);
   } else {
     wrap.appendChild(document.createTextNode('▶'));
@@ -170,7 +183,7 @@ export function renderCard(source, view, ctx) {
 
   if (view.detailsOpen && !source.locked) body.appendChild(detailsEl(source, option, a));
 
-  return h('div', { class: 'card', role: 'listitem', 'data-id': source.id }, thumbEl(source), body);
+  return h('div', { class: 'card', role: 'listitem', 'data-id': source.id }, thumbEl(source, a), body);
 }
 
 /**

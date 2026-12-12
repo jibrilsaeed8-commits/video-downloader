@@ -19,7 +19,7 @@ import {
   resolveKind,
   mergeCapture,
 } from './media-utils.js';
-import { buildSources, effectiveFilename } from './sources.js';
+import { buildSources, effectiveFilename, frameTarget } from './sources.js';
 import { probeHls } from './hls-probe.js';
 import { createQueue, usesOffscreen } from './downloads.js';
 import { createHub } from './ui-hub.js';
@@ -91,7 +91,52 @@ async function getTabState(tabId) {
   });
 }
 
-const hub = createHub({ getTabState, listJobs: () => queue.listActive() });
+// Only tabs with an open popup get frames grabbed for their cards.
+const hub = createHub({
+  getTabState: async (tabId) => {
+    const state = await getTabState(tabId);
+    requestFrames(tabId, state.sources);
+    return state;
+  },
+  listJobs: () => queue.listActive(),
+});
+
+// =============================================================================
+// Preview frames for cards with no site thumbnail (grabbed in the offscreen doc)
+// =============================================================================
+
+/** Capture URLs already tried (dedupKey); a failure isn't retried. */
+const frameTried = new Set();
+let frameChain = Promise.resolve();
+
+/**
+ * Grab a frame for each card with no thumbnail (or, with `force`, one whose
+ * thumbnail failed to load). One at a time, in the background.
+ */
+function requestFrames(tabId, sources, force = false) {
+  for (const s of sources) {
+    if (s.frame || (s.thumbnail && !force)) continue;
+    const target = frameTarget(s);
+    if (!target) continue;
+    const key = dedupKey(target.captureUrl);
+    if (frameTried.has(key)) continue;
+    frameTried.add(key);
+    frameChain = frameChain.then(() => grabFrameFor(tabId, target, key)).catch(() => {});
+  }
+}
+
+async function grabFrameFor(tabId, target, key) {
+  await ensureOffscreen();
+  const reply = await chrome.runtime.sendMessage({ type: 'thumb.grab', kind: target.kind, url: target.url });
+  maybeCloseOffscreen();
+  if (reply && reply.busy) { frameTried.delete(key); return; } // ffmpeg busy: next popup update retries
+  if (!reply || !reply.dataUrl) return;
+  const e = (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
+  if (!e) return;
+  e.frame = reply.dataUrl;
+  persistCaptures(tabId);
+  tabChanged(tabId);
+}
 
 const badgeTimers = new Map();
 /** Something about a tab's cards changed: refresh open popups and the badge. */
@@ -226,6 +271,7 @@ function clearTab(tabId) {
   if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
   session.set({ [`captures:${tabId}`]: [] });
   session.remove([`meta:${tabId}`, `renames:${tabId}`, `hidden:${tabId}`]);
+  frameTried.clear(); // reloaded pages get their frames again
   pruneHlsCache();
   tabChanged(tabId);
 }
@@ -509,7 +555,7 @@ async function startDownload({ tabId, sourceId, optionId, mode, saveAs }) {
     sourceId, tabId, option, mode: mode === 'audio' ? 'audio' : 'av',
     filename: joinDownloadPath(settings.folder, effectiveFilename(source, option, mode)),
     saveAs: saveAs === true ? true : settings.saveAs,
-    meta: { name: source.customName || source.title, thumbnail: source.thumbnail, site: source.site },
+    meta: { name: source.customName || source.title, thumbnail: source.thumbnail || source.frame, site: source.site },
   });
   return { job };
 }
@@ -553,6 +599,12 @@ const HANDLERS = {
     hiddenMap.set(m.tabId, h);
     session.set({ [`hidden:${m.tabId}`]: [...h] });
     tabChanged(m.tabId);
+    return {};
+  },
+  async thumbBroken(m) {
+    const { sources } = await getTabState(m.tabId);
+    const s = sources.find((x) => x.id === m.sourceId);
+    if (s) requestFrames(m.tabId, [s], true);
     return {};
   },
   async revealHidden(m) { revealTabs.add(m.tabId); tabChanged(m.tabId); return {}; },

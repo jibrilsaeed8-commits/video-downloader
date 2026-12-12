@@ -160,6 +160,9 @@ const actions = {
     render();
     try { await send('rename', { tabId: state.tabId, sourceId, name }); } catch (err) { toast(err.message, true); }
   },
+  thumbBroken(sourceId) {
+    send('thumbBroken', { tabId: state.tabId, sourceId }).catch(() => {});
+  },
   async hide(sourceId) {
     try { await send('hideSource', { tabId: state.tabId, sourceId }); } catch (err) { toast(err.message, true); }
   },

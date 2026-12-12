@@ -311,6 +311,19 @@ function streams(file) {
       await popup.close();
       await strict.page.close();
     });
+    await check('10. cards with no site preview get a frame of the video (file + HLS)', async () => {
+      const strict = await openPage('strict.html');
+      await strict.page.waitForTimeout(1500);
+      const popup = await openPopup(strict.tabId);
+      for (const badge of ['file', 'hls']) {
+        const img = '.card:has(.badge.' + badge + ') .thumb img.cover';
+        await waitFor(async () => (await popup.$eval(img, (i) => i.src).catch(() => '')).startsWith('data:image/jpeg'), 30000, badge + ' card frame');
+        const w = await popup.$eval(img, (i) => i.naturalWidth);
+        expect(w === 240, badge + ' frame should be 240px wide, got ' + w);
+      }
+      await popup.close();
+      await strict.page.close();
+    });
   } finally {
     await ctx.close();
     server.close();

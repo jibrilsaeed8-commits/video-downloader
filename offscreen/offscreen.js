@@ -24,6 +24,7 @@
 import { parseM3U8 } from './m3u8-parser.js';
 import { fetchMediaPlaylist, downloadSegments, isAbort } from './hls-downloader.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
+import { grabFrame } from './thumbnail.js';
 
 /** @type {Map<string, AbortController>} requestId → controller */
 const activeDownloads = new Map();
@@ -83,6 +84,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .finally(() => activeDownloads.delete(requestId));
     sendResponse({ ok: true, started: true });
     return false;
+  }
+
+  if (type === 'thumb.grab') {
+    if (typeof message.url !== 'string' || !['file', 'hls'].includes(message.kind)) {
+      sendResponse({ ok: false, dataUrl: null });
+      return false;
+    }
+    grabFrame({ kind: message.kind, url: message.url }, () => activeDownloads.size === 0)
+      .then((r) => sendResponse({ ok: true, ...r }));
+    return true; // async
   }
 
   if (type === 'hls.cancel') {
