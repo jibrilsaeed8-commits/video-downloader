@@ -53,3 +53,27 @@ test('inferFilename: extractor title wins; last resort uses id', () => {
   );
   assert.equal(inferFilename({ url: 'https://x.com/', kind: 'progressive', id: 'abcdef123456' }), 'video-abcdef12.mp4');
 });
+
+test('long titles keep their extension through the whole naming pipeline', async () => {
+  const { effectiveFilename } = await import('../background/sources.js');
+  const title = 'Rule 34 - 2025 2d 2d animation ada wong animated ashen one baiken bleach blowjob boku no hero academia and a lot more tags';
+  const source = { kind: 'file', title, customName: null };
+  const name = joinDownloadPath('', effectiveFilename(source, { container: 'MP4' }, 'av'));
+  assert.match(name, /\.mp4$/);
+  assert.ok(name.length <= 100, 'length ' + name.length);
+  assert.match(joinDownloadPath('Videos', effectiveFilename({ ...source, kind: 'hls' }, null, 'av')), /^Videos\/.+\.mp4$/);
+  assert.match(joinDownloadPath('', effectiveFilename(source, { container: 'MP4' }, 'audio')), /\.m4a$/);
+});
+
+test('sanitizeFilename truncates the stem, never the extension, and never splits an emoji', () => {
+  const long = 'x'.repeat(150) + '.webm';
+  const out = sanitizeFilename(long);
+  assert.equal(out.length, 100);
+  assert.match(out, /^x+\.webm$/);
+  const emoji = 'a'.repeat(98) + '😏😏 tail.mp4';
+  const e = sanitizeFilename(emoji);
+  assert.match(e, /\.mp4$/);
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(^|[^\ud800-\udbff])[\udc00-\udfff]/.test(e), 'no lone surrogate');
+  // A dot inside a title is not an extension to protect.
+  assert.equal(sanitizeFilename('Mr. Smith goes to Washington'), 'Mr. Smith goes to Washington');
+});

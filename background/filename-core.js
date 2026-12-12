@@ -3,23 +3,31 @@
  * service worker and the popup.
  */
 
+/** Longest file name produced (well under every OS limit, leaves room for " (2)"). */
+var MAX_NAME = 100;
+
 /** Windows reserved device names (case-insensitive, with or without extension). */
 var RESERVED_NAMES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 
 /**
  * Make one path component safe on Windows, macOS and Linux:
  * forbidden chars → '_', no '..', no trailing dots/spaces, no reserved
- * device names, max 100 chars, never empty.
+ * device names, max MAX_NAME chars, never empty. When it has to shorten
+ * a name, it shortens the part before the extension: callers run names
+ * through here more than once, and the extension must survive every pass.
  * @param {string} s
  * @returns {string}
  */
 export function sanitizeFilename(s) {
-  var out = String(s == null ? '' : s)
+  var clean = String(s == null ? '' : s)
     .replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_')
     .replace(/\.\.+/g, '_')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 100)
+    .trim();
+  var ext = (clean.match(/\.[a-z0-9]{1,5}$/i) || [''])[0];
+  var stem = Array.from(clean.slice(0, clean.length - ext.length)); // code points: never split an emoji
+  var room = MAX_NAME - ext.length;
+  var out = (stem.length > room ? stem.slice(0, room).join('').replace(/[. ]+$/, '') + ext : clean)
     .replace(/[. ]+$/, '');
   if (!out) out = 'video';
   if (RESERVED_NAMES.test(out)) out = '_' + out;
