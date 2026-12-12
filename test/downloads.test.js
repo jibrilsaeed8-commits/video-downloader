@@ -1,0 +1,223 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createQueue, HISTORY_CAP } from '../background/downloads.js';
+
+function memStore() {
+  const data = {};
+  return {
+    data,
+    async get(keys) {
+      if (keys == null) return { ...data };
+      const ks = Array.isArray(keys) ? keys : [keys];
+      const out = {};
+      for (const k of ks) if (k in data) out[k] = structuredClone(data[k]);
+      return out;
+    },
+    async set(obj) { for (const [k, v] of Object.entries(obj)) data[k] = structuredClone(v); },
+    async remove(keys) { for (const k of [].concat(keys)) delete data[k]; },
+  };
+}
+
+function setup(settings = {}) {
+  const calls = { download: [], cancelDl: [], offStart: [], offCancel: [], revoke: [], notify: [], changes: [] };
+  let nextDl = 100;
+  const searchState = {};
+  const deps = {
+    storage: memStore(),
+    local: memStore(),
+    downloads: {
+      async download(opts) { calls.download.push(opts); return nextDl++; },
+      async search({ id }) { return searchState[id] ? [searchState[id]] : []; },
+      async cancel(id) { calls.cancelDl.push(id); },
+    },
+    notify: (title, msg, jobId) => calls.notify.push({ title, msg, jobId }),
+    offscreen: {
+      async start(job) { calls.offStart.push(job.id); },
+      async cancel(jobId) { calls.offCancel.push(jobId); },
+      revoke: (u) => calls.revoke.push(u),
+    },
+    getSettings: async () => ({ maxConcurrent: 3, notify: true, keepHistory: true, ...settings }),
+    onChange: (job) => calls.changes.push({ id: job.id, state: job.state }),
+  };
+  return { q: createQueue(deps), deps, calls, searchState };
+}
+
+const direct = (n) => ({
+  sourceId: 's' + n, tabId: 1, mode: 'av', filename: 'f' + n + '.mp4', saveAs: false,
+  option: { id: 'o' + n, url: 'https://x.test/' + n + '.mp4' },
+  meta: { name: 'Video ' + n, thumbnail: null, site: 'x.test' },
+});
+const hls = (n) => ({
+  sourceId: 'h' + n, tabId: 1, mode: 'av', filename: 'h' + n + '.mp4', saveAs: false,
+  option: { id: 'oh' + n, hlsVariantUrl: 'https://x.test/' + n + '.m3u8', hlsAudioUrl: null },
+  meta: { name: 'Stream ' + n, thumbnail: null, site: 'x.test' },
+});
+
+const states = async (q) => Object.fromEntries((await q.listActive()).map((j) => [j.sourceId, j.state]));
+
+test('respects maxConcurrent and starts the next when a slot frees', async () => {
+  const { q, calls } = setup({ maxConcurrent: 2 });
+  await q.enqueue(direct(1)); await q.enqueue(direct(2)); await q.enqueue(direct(3));
+  assert.deepEqual(await states(q), { s1: 'running', s2: 'running', s3: 'queued' });
+  assert.equal(calls.download.length, 2);
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  assert.deepEqual(await states(q), { s2: 'running', s3: 'running' });
+  assert.equal(calls.download.length, 3);
+});
+
+test('one hls at a time, even with free slots', async () => {
+  const { q, calls } = setup({ maxConcurrent: 3 });
+  await q.enqueue(hls(1)); await q.enqueue(hls(2)); await q.enqueue(direct(3));
+  assert.deepEqual(await states(q), { h1: 'running', h2: 'queued', s3: 'running' });
+  assert.equal(calls.offStart.length, 1);
+});
+
+test('direct job lifecycle: done, history, one notification', async () => {
+  const { q, calls, searchState } = setup();
+  const job = await q.enqueue(direct(1));
+  assert.deepEqual(calls.download[0], { url: 'https://x.test/1.mp4', filename: 'f1.mp4', saveAs: false });
+  searchState[100] = { id: 100, bytesReceived: 50, totalBytes: 100, state: 'in_progress' };
+  await q.pollDirect();
+  assert.equal((await q.listActive())[0].progress.bytes, 50);
+  searchState[100] = { id: 100, bytesReceived: 100, totalBytes: 100, fileSize: 100, state: 'complete' };
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  assert.equal((await q.listActive()).length, 0);
+  const h = await q.getHistory();
+  assert.equal(h.length, 1);
+  assert.equal(h[0].ok, true);
+  assert.equal(h[0].name, 'Video 1');
+  assert.equal(h[0].downloadId, 100);
+  assert.deepEqual(h[0].request.option, direct(1).option);
+  assert.equal(calls.notify.length, 1);
+  assert.equal(calls.notify[0].jobId, job.id);
+  assert.match(calls.notify[0].msg, /Video 1/);
+});
+
+test('no notification when settings.notify is false', async () => {
+  const { q, calls } = setup({ notify: false });
+  await q.enqueue(direct(1));
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  assert.equal(calls.notify.length, 0);
+});
+
+test('hls lifecycle: progress, muxing, saving, revoke, done', async () => {
+  const { q, calls } = setup();
+  const job = await q.enqueue(hls(1));
+  await q.handleHlsProgress({ requestId: job.id, done: 3, total: 10, bytes: 999 });
+  let [j] = await q.listActive();
+  assert.deepEqual(j.progress, { done: 3, total: 10, bytes: 999 });
+  await q.handleHlsProgress({ requestId: job.id, phase: 'muxing' });
+  [j] = await q.listActive();
+  assert.equal(j.state, 'muxing');
+  await q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/1', sizeBytes: 5000 });
+  [j] = await q.listActive();
+  assert.equal(j.state, 'saving');
+  assert.deepEqual(calls.download.at(-1), { url: 'blob:x/1', filename: 'h1.mp4', saveAs: false });
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  assert.deepEqual(calls.revoke, ['blob:x/1']);
+  assert.equal((await q.listActive()).length, 0);
+  assert.equal((await q.getHistory())[0].sizeBytes, 5000);
+});
+
+test('next hls starts once the first is saving', async () => {
+  const { q, calls } = setup();
+  const a = await q.enqueue(hls(1)); await q.enqueue(hls(2));
+  await q.handleHlsFinished({ requestId: a.id, ok: true, blobUrl: 'blob:x/1', sizeBytes: 1 });
+  assert.deepEqual(await states(q), { h1: 'saving', h2: 'running' });
+  assert.equal(calls.offStart.length, 2);
+});
+
+test('hls failure → failed history entry', async () => {
+  const { q } = setup();
+  const a = await q.enqueue(hls(1));
+  await q.handleHlsFinished({ requestId: a.id, ok: false, error: 'Segment 3 fetch failed: 403' });
+  const h = await q.getHistory();
+  assert.equal(h[0].ok, false);
+  assert.match(h[0].error, /403/);
+});
+
+test('cancel: queued never starts; running hls calls offscreen.cancel; late finish revoked', async () => {
+  const { q, calls } = setup({ maxConcurrent: 1 });
+  const a = await q.enqueue(hls(1));
+  const b = await q.enqueue(direct(2));
+  await q.cancel(b.id);
+  assert.deepEqual(await states(q), { h1: 'running' });
+  await q.cancel(a.id);
+  assert.deepEqual(calls.offCancel, [a.id]);
+  assert.equal((await q.listActive()).length, 0);
+  await q.handleHlsFinished({ requestId: a.id, ok: true, blobUrl: 'blob:late', sizeBytes: 1 });
+  assert.deepEqual(calls.revoke, ['blob:late']);
+  assert.equal(calls.download.length, 0, 'cancelled queued direct job must never start');
+  assert.equal((await q.getHistory()).length, 0, 'cancelled jobs are not history');
+});
+
+test('cancel running direct job cancels the browser download', async () => {
+  const { q, calls } = setup();
+  const a = await q.enqueue(direct(1));
+  await q.cancel(a.id);
+  assert.deepEqual(calls.cancelDl, [100]);
+  // The browser then reports interrupted; it must not create history.
+  await q.handleDownloadChanged({ id: 100, state: { current: 'interrupted' } });
+  assert.equal((await q.getHistory()).length, 0);
+});
+
+test('Save As dialog dismissed → cancelled, not failed', async () => {
+  const { q } = setup();
+  await q.enqueue(direct(1));
+  await q.handleDownloadChanged({ id: 100, state: { current: 'interrupted' }, error: { current: 'USER_CANCELED' } });
+  assert.equal((await q.listActive()).length, 0);
+  assert.equal((await q.getHistory()).length, 0);
+});
+
+test('history capped at HISTORY_CAP, newest first', async () => {
+  assert.equal(HISTORY_CAP, 200);
+  const { q, deps } = setup();
+  deps.local.data.history = Array.from({ length: 200 }, (_, i) => ({ id: 'old' + i, name: 'old', ok: true }));
+  await q.enqueue(direct(1));
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  const h = await q.getHistory();
+  assert.equal(h.length, 200);
+  assert.equal(h[0].name, 'Video 1');
+  assert.equal(h.at(-1).id, 'old198');
+});
+
+test('keepHistory false writes nothing', async () => {
+  const { q, deps } = setup({ keepHistory: false });
+  await q.enqueue(direct(1));
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  assert.equal(deps.local.data.history, undefined);
+});
+
+test('retry re-enqueues the stored request', async () => {
+  const { q, calls } = setup();
+  const a = await q.enqueue(hls(1));
+  await q.handleHlsFinished({ requestId: a.id, ok: false, error: 'boom' });
+  const [entry] = await q.getHistory();
+  const again = await q.retry(entry.id);
+  assert.equal(again.sourceId, 'h1');
+  assert.equal(calls.offStart.length, 2);
+  await q.clearHistory();
+  assert.equal((await q.getHistory()).length, 0);
+});
+
+test('rehydrate after SW restart: restores jobs, re-polls direct, starts queued', async () => {
+  const first = setup({ maxConcurrent: 1 });
+  await first.q.enqueue(direct(1)); await first.q.enqueue(direct(2));
+  // New queue instance over the same storage = service worker restarted.
+  const calls2 = { download: [] };
+  const q2 = createQueue({
+    ...first.deps,
+    downloads: {
+      ...first.deps.downloads,
+      async download(o) { calls2.download.push(o); return 200; },
+      async search({ id }) { return id === 100 ? [{ id: 100, state: 'complete', bytesReceived: 9, totalBytes: 9 }] : []; },
+    },
+  });
+  await q2.rehydrate();
+  // Job 1 finished while the SW was down → done; job 2 starts in the freed slot.
+  const act = await q2.listActive();
+  assert.equal(act.length, 1);
+  assert.equal(act[0].sourceId, 's2');
+  assert.equal(act[0].state, 'running');
+  assert.equal(calls2.download.length, 1);
+});

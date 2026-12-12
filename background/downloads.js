@@ -1,0 +1,300 @@
+/**
+ * downloads.js — the download queue. Owns every download the popup starts:
+ * direct files (chrome.downloads) and HLS streams (offscreen fetch + mux,
+ * then chrome.downloads on the resulting blob).
+ *
+ * Jobs persist in chrome.storage.session (`job:<id>`) so a service-worker
+ * restart mid-download loses nothing; `rehydrate()` picks them back up.
+ * History persists in chrome.storage.local (`history`, newest first).
+ *
+ * All chrome APIs come in through `deps`, so the queue is unit-testable.
+ */
+
+export const HISTORY_CAP = 200;
+const JOB_PREFIX = 'job:';
+/** States that occupy a download slot. */
+const BUSY = new Set(['running', 'muxing']);
+/** States in which a browser download (downloadId) is in flight. */
+const HAS_DOWNLOAD = new Set(['running', 'saving']);
+
+/**
+ * @param {object} deps
+ * @param {{get, set, remove}} deps.storage   chrome.storage.session-like
+ * @param {{get, set, remove}} deps.local     chrome.storage.local-like
+ * @param {{download, search, cancel}} deps.downloads  promise-returning
+ * @param {(title: string, msg: string, jobId: string) => void} deps.notify
+ * @param {{start(job), cancel(jobId), revoke(blobUrl)}} deps.offscreen
+ * @param {() => Promise<object>} deps.getSettings
+ * @param {(job: object) => void} [deps.onChange]
+ */
+export function createQueue(deps) {
+  const onChange = deps.onChange || (() => {});
+
+  // Every public operation runs one at a time: state transitions read and
+  // write storage, and interleaving two of them would double-start jobs.
+  let chain = Promise.resolve();
+  const serial = (fn) => (...args) => {
+    const run = chain.then(() => fn(...args));
+    chain = run.catch(() => {});
+    return run;
+  };
+
+  // ---------------------------------------------------------------- storage
+
+  async function allJobs() {
+    const all = await deps.storage.get(null);
+    return Object.entries(all)
+      .filter(([k]) => k.startsWith(JOB_PREFIX))
+      .map(([, v]) => v)
+      .sort((a, b) => a.createdAt - b.createdAt || a.seq - b.seq);
+  }
+
+  async function save(job) {
+    await deps.storage.set({ [JOB_PREFIX + job.id]: job });
+    onChange(job);
+  }
+
+  async function getJob(id) {
+    const got = await deps.storage.get(JOB_PREFIX + id);
+    return got[JOB_PREFIX + id] || null;
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  let seq = 0;
+
+  function kindOf(option) {
+    return option && option.hlsVariantUrl ? 'hls' : 'direct';
+  }
+
+  async function startJob(job) {
+    job.state = 'running';
+    job.progress = { done: 0, total: 0, bytes: 0 };
+    await save(job);
+    try {
+      if (job.kind === 'direct') {
+        job.downloadId = await deps.downloads.download({
+          url: job.option.url, filename: job.filename, saveAs: Boolean(job.saveAs),
+        });
+        await save(job);
+      } else {
+        await deps.offscreen.start(job);
+      }
+    } catch (err) {
+      await finish(job, 'failed', (err && err.message) || String(err));
+    }
+  }
+
+  /** Start queued jobs while slots are free (one HLS at a time). */
+  async function pump() {
+    const settings = await deps.getSettings();
+    const max = Math.max(1, Math.min(6, settings.maxConcurrent || 3));
+    const jobs = await allJobs();
+    let busy = jobs.filter((j) => BUSY.has(j.state)).length;
+    let hlsBusy = jobs.some((j) => j.kind === 'hls' && BUSY.has(j.state));
+    for (const job of jobs) {
+      if (job.state !== 'queued') continue;
+      if (busy >= max) break;
+      if (job.kind === 'hls' && hlsBusy) continue;
+      busy++;
+      if (job.kind === 'hls') hlsBusy = true;
+      await startJob(job);
+    }
+  }
+
+  /** Terminal transition: drop from the active set, record, notify, refill. */
+  async function finish(job, state, error = null) {
+    job.state = state;
+    job.error = error;
+    await deps.storage.remove(JOB_PREFIX + job.id);
+    onChange(job);
+
+    const settings = await deps.getSettings();
+    if ((state === 'done' || state === 'failed') && settings.keepHistory !== false) {
+      const got = await deps.local.get('history');
+      const history = Array.isArray(got.history) ? got.history : [];
+      history.unshift({
+        id: job.id,
+        name: job.meta && job.meta.name || job.filename,
+        filename: job.filename,
+        thumbnail: job.meta && job.meta.thumbnail || null,
+        site: job.meta && job.meta.site || null,
+        sizeBytes: job.sizeBytes || (job.progress && job.progress.bytes) || null,
+        finishedAt: Date.now(),
+        ok: state === 'done',
+        error,
+        downloadId: job.downloadId ?? null,
+        request: job.request,
+      });
+      await deps.local.set({ history: history.slice(0, HISTORY_CAP) });
+    }
+    if (state === 'done' && settings.notify) {
+      deps.notify('Download finished', 'Downloaded: ' + (job.meta && job.meta.name || job.filename), job.id);
+    }
+    await pump();
+  }
+
+  async function findByDownloadId(downloadId) {
+    return (await allJobs()).find((j) => j.downloadId === downloadId && HAS_DOWNLOAD.has(j.state)) || null;
+  }
+
+  async function downloadEnded(job, ok, errorCode) {
+    if (job.kind === 'hls' && job.blobUrl) deps.offscreen.revoke(job.blobUrl);
+    if (ok) return finish(job, 'done');
+    // Dismissing the Save As dialog is the user cancelling, not a failure.
+    if (errorCode === 'USER_CANCELED') return finish(job, 'cancelled');
+    return finish(job, 'failed', errorCode || 'Download interrupted');
+  }
+
+  // ---------------------------------------------------------------- public
+
+  async function enqueue(req) {
+    const job = {
+      id: crypto.randomUUID(),
+      seq: seq++,
+      createdAt: Date.now(),
+      kind: kindOf(req.option),
+      sourceId: req.sourceId,
+      tabId: req.tabId,
+      option: req.option,
+      mode: req.mode === 'audio' ? 'audio' : 'av',
+      filename: req.filename,
+      saveAs: Boolean(req.saveAs),
+      meta: req.meta || {},
+      request: structuredClone(req),
+      state: 'queued',
+      progress: { done: 0, total: 0, bytes: 0 },
+      downloadId: null,
+      blobUrl: null,
+      sizeBytes: null,
+      error: null,
+    };
+    await save(job);
+    await pump();
+    return (await getJob(job.id)) || job;
+  }
+
+  async function cancel(jobId) {
+    const job = await getJob(jobId);
+    if (!job) return;
+    if (job.kind === 'hls' && BUSY.has(job.state)) {
+      await deps.offscreen.cancel(job.id);
+    }
+    if (job.downloadId != null && HAS_DOWNLOAD.has(job.state)) {
+      try { await deps.downloads.cancel(job.downloadId); } catch { /* already gone */ }
+    }
+    if (job.blobUrl) deps.offscreen.revoke(job.blobUrl);
+    await finish(job, 'cancelled');
+  }
+
+  async function handleDownloadChanged(delta) {
+    if (!delta || !delta.state) return;
+    const st = delta.state.current;
+    if (st !== 'complete' && st !== 'interrupted') return;
+    const job = await findByDownloadId(delta.id);
+    if (!job) return;
+    if (st === 'complete') {
+      if (job.kind === 'direct') {
+        const [item] = await deps.downloads.search({ id: delta.id });
+        if (item) job.sizeBytes = item.fileSize || item.totalBytes || item.bytesReceived || null;
+      }
+      return downloadEnded(job, true);
+    }
+    return downloadEnded(job, false, delta.error && delta.error.current);
+  }
+
+  async function handleHlsProgress(msg) {
+    const job = await getJob(msg.requestId);
+    if (!job || !BUSY.has(job.state)) return;
+    if (msg.phase === 'muxing') job.state = 'muxing';
+    else job.progress = { done: msg.done || 0, total: msg.total || 0, bytes: msg.bytes || 0 };
+    await save(job);
+  }
+
+  async function handleHlsFinished(msg) {
+    const job = await getJob(msg.requestId);
+    if (!job || !BUSY.has(job.state)) {
+      // Cancelled (or unknown): nobody will save this blob.
+      if (msg.blobUrl) deps.offscreen.revoke(msg.blobUrl);
+      return;
+    }
+    if (!msg.ok) {
+      return finish(job, msg.cancelled ? 'cancelled' : 'failed', msg.error || 'Download failed');
+    }
+    job.state = 'saving';
+    job.blobUrl = msg.blobUrl;
+    job.sizeBytes = msg.sizeBytes || null;
+    await save(job);
+    try {
+      job.downloadId = await deps.downloads.download({
+        url: msg.blobUrl, filename: job.filename, saveAs: Boolean(job.saveAs),
+      });
+      await save(job);
+    } catch (err) {
+      deps.offscreen.revoke(msg.blobUrl);
+      return finish(job, 'failed', (err && err.message) || String(err));
+    }
+    await pump(); // the HLS slot is free while saving
+  }
+
+  /** Refresh progress of in-flight browser downloads; catch missed events. */
+  async function pollDirect() {
+    for (const job of await allJobs()) {
+      if (job.downloadId == null || !HAS_DOWNLOAD.has(job.state)) continue;
+      const [item] = await deps.downloads.search({ id: job.downloadId });
+      if (!item) continue;
+      if (item.state === 'complete') {
+        if (job.kind === 'direct') job.sizeBytes = item.fileSize || item.totalBytes || item.bytesReceived || null;
+        await downloadEnded(job, true);
+      } else if (item.state === 'interrupted') {
+        await downloadEnded(job, false, item.error);
+      } else if (job.kind === 'direct') {
+        job.progress = { done: 0, total: item.totalBytes > 0 ? item.totalBytes : 0, bytes: item.bytesReceived || 0 };
+        await save(job);
+      }
+    }
+  }
+
+  async function listActive() {
+    return allJobs();
+  }
+
+  async function hasPollable() {
+    return (await allJobs()).some((j) => j.downloadId != null && HAS_DOWNLOAD.has(j.state));
+  }
+
+  async function rehydrate() {
+    await pollDirect();
+    await pump();
+  }
+
+  async function getHistory() {
+    const got = await deps.local.get('history');
+    return Array.isArray(got.history) ? got.history : [];
+  }
+
+  async function clearHistory() {
+    await deps.local.remove('history');
+  }
+
+  async function retry(historyId) {
+    const entry = (await getHistory()).find((h) => h.id === historyId);
+    if (!entry || !entry.request) throw new Error('nothing to retry');
+    return enqueue(entry.request);
+  }
+
+  return {
+    enqueue: serial(enqueue),
+    cancel: serial(cancel),
+    handleDownloadChanged: serial(handleDownloadChanged),
+    handleHlsProgress: serial(handleHlsProgress),
+    handleHlsFinished: serial(handleHlsFinished),
+    pollDirect: serial(pollDirect),
+    rehydrate: serial(rehydrate),
+    retry: serial(retry),
+    listActive: serial(listActive),
+    hasPollable: serial(hasPollable),
+    getHistory,
+    clearHistory,
+  };
+}
