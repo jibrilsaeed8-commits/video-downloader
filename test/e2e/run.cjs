@@ -249,6 +249,19 @@ function streams(file) {
       await popup.close();
       await strict.page.close();
     });
+    await check('8. a ".mp4" link that serves a web page gets no card', async () => {
+      const nv = await openPage('nonvideo.html');
+      await nv.page.waitForTimeout(1500);
+      const popup = await openPopup(nv.tabId);
+      await popup.waitForSelector('.card:has(.badge.hls)', { timeout: 15000 });
+      await popup.waitForTimeout(1500); // the type check runs after the capture
+      const fileCards = await popup.$$('.card:has(.badge.file)');
+      expect(fileCards.length === 0, 'web page shown as a FILE card');
+      const hidden = await popup.$eval('#hidden-link', (l) => (l.hidden ? '' : l.textContent));
+      expect(hidden === '', 'web page counted as a hidden video: ' + hidden);
+      await popup.close();
+      await nv.page.close();
+    });
   } finally {
     await ctx.close();
     server.close();

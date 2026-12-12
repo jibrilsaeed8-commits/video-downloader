@@ -26,6 +26,7 @@ import { createHub } from './ui-hub.js';
 import { loadSettings, saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
 import { joinDownloadPath } from './filename-core.js';
 import { createRefererRules } from './referer.js';
+import { checkFile } from './file-check.js';
 
 const BADGE_COLOR = '#2563eb';
 const BADGE_COLOR_AMBER = '#d97706';
@@ -147,6 +148,34 @@ function addCapture(tabId, entry) {
   // The Referer rule must be in place before the probe's first request.
   const refererReady = referers.ensure(entry.url, stored.pageUrl);
   if (stored.kind === 'hls') refererReady.then(() => probe(entry.url, tabId));
+  else if (stored.kind === 'progressive' && !stored.extractor && !stored.contentType && !stored.notMedia) {
+    refererReady.then(() => checkFileCapture(tabId, stored.url));
+  }
+}
+
+const fileChecks = new Set();
+
+/**
+ * A file link found in the page has no Content-Type yet: ask the server for
+ * one byte to learn its type (web pages / JSON get no card) and its size.
+ */
+async function checkFileCapture(tabId, url) {
+  const key = dedupKey(url);
+  if (fileChecks.has(key)) return;
+  fileChecks.add(key);
+  try {
+    const info = await checkFile(url);
+    if (!info) return; // refused / offline: unknown, keep the card
+    const e = (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
+    if (!e) return;
+    if (!e.contentType) e.contentType = info.contentType;
+    if (e.contentLength == null && info.contentLength) e.contentLength = info.contentLength;
+    if (info.notMedia) e.notMedia = true;
+    persistCaptures(tabId);
+    tabChanged(tabId);
+  } finally {
+    fileChecks.delete(key);
+  }
 }
 
 /** Fetch + parse an HLS playlist once; cards fill in when it lands. */

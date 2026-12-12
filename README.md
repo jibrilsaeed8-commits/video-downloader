@@ -113,7 +113,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 
 ## Privacy
 
-- The extension only talks to the servers the page itself loads video from: it reads detected HLS playlists (to list qualities) and downloads what you click. Nothing goes anywhere else.
+- The extension only talks to the servers the page itself loads video from: it reads detected HLS playlists (to list qualities), asks for the first byte of file links found in the page (to skip ones that are really web pages, and to show their size), and downloads what you click. Nothing goes anywhere else.
 - Many video servers refuse requests without the site's `Referer` (HTTP 412/403). For each detected video host, a `declarativeNetRequest` session rule sets `Referer` to the page's origin (what a browser sends anyway) on the extension's **own** requests only — never on your normal browsing. Direct files those servers refuse to `chrome.downloads` are fetched in the offscreen document instead, then saved.
 - ffmpeg.wasm runs **entirely locally** in the offscreen document — no data is sent to any external service.
 - No analytics, telemetry, or third-party scripts are included.

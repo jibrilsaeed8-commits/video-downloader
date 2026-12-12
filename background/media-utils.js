@@ -3,6 +3,8 @@
  * No chrome.* APIs here.
  */
 
+import { isNonMediaType } from './file-check.js';
+
 const PROGRESSIVE_CT = /^(video\/mp4|video\/webm|video\/quicktime|video\/x-matroska)/i;
 const HLS_CT = /^(application\/vnd\.apple\.mpegurl|application\/x-mpegurl|audio\/mpegurl)/i;
 const DASH_CT = /^application\/dash\+xml/i;
@@ -42,7 +44,8 @@ export function classifyMedia(url, contentType) {
 
   if (HLS_CT.test(ct) || HLS_EXT.test(pathname)) return 'hls';
   if (DASH_CT.test(ct) || DASH_EXT.test(pathname)) return 'dash';
-  if (PROGRESSIVE_CT.test(ct) || PROGRESSIVE_EXT.test(pathname)) return 'progressive';
+  // A ".mp4" address that answers with a web page or JSON is not a video.
+  if (PROGRESSIVE_CT.test(ct) || (PROGRESSIVE_EXT.test(pathname) && !isNonMediaType(ct))) return 'progressive';
   return null;
 }
 

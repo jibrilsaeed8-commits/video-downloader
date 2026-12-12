@@ -12,7 +12,7 @@ If any of these is missing, the run prints `SKIP e2e: …` and exits 0.
 
 ## What it does
 
-- `fixture.cjs` generates the test media once with ffmpeg into `%TEMP%/vdl-e2e-fixture-v2` and serves it on `127.0.0.1:8765`:
+- `fixture.cjs` generates the test media once with ffmpeg into `%TEMP%/vdl-e2e-fixture-v3` and serves it on `127.0.0.1:8765`:
   - a 30 s master playlist with 360p and 720p video-only variants plus a separate audio rendition;
   - a 5 s clip;
   - a playlist that fails twice before it works;
@@ -27,6 +27,7 @@ If any of these is missing, the run prints `SKIP e2e: …` and exits 0.
   4. a source whose formats are all ciphered renders as a locked card;
   5. the junk filter hides the 5 s clip and shows "1 hidden";
   6. Force detection re-probes a playlist that failed;
-  7. a server that answers 412 without the page's Referer (like some real video CDNs): its two one-quality playlists show as one card with 360p and 720p, and both the HLS stream and a direct MP4 download.
+  7. a server that answers 412 without the page's Referer (like some real video CDNs): its two one-quality playlists show as one card with 360p and 720p, and both the HLS stream and a direct MP4 download;
+  8. a `<video>` whose ".mp4" address serves a web page gets no card and isn't counted as hidden.
 
 The run exits 1 if any case fails.

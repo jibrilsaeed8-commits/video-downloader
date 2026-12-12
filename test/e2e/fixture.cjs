@@ -6,6 +6,8 @@
 //   /short.html     fetches short.m3u8: a 5 s media playlist (junk filter)
 //   /flaky.html     fetches flaky.m3u8, which fails twice then works
 //                   (Force detection re-probes it)
+//   /nonvideo.html  a <video> whose ".mp4" address serves a web page (no card
+//                   for it) next to a real stream
 //   /strict.html    like sites whose CDN wants the page's Referer: everything
 //                   under /strict/ answers 412 without it. Two one-quality
 //                   masters (360p, 720p - one card) and a <video> MP4 file.
@@ -20,7 +22,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v2');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v3');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -67,6 +69,10 @@ function build() {
   fs.writeFileSync(path.join(DIR, 'index.html'), page('E2E Master', 'master.m3u8'));
   fs.writeFileSync(path.join(DIR, 'short.html'), page('E2E Short', 'short.m3u8'));
   fs.writeFileSync(path.join(DIR, 'flaky.html'), page('E2E Flaky', 'flaky.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'nonvideo.html'), `<!doctype html><title>E2E NonVideo</title><p>E2E NonVideo</p>
+<video src="watch.mp4" preload="metadata" muted></video>
+<script>fetch('master.m3u8').then(r=>r.text()).finally(()=>{document.title='E2E NonVideo loaded'});</script>`);
+  fs.writeFileSync(path.join(DIR, 'watch.mp4'), '<!doctype html><title>Not a video</title>' + 'x'.repeat(600 * 1024));
   fs.writeFileSync(path.join(DIR, 'strict.html'), `<!doctype html><title>E2E Strict</title><p>E2E Strict</p>
 <video src="strict/clip.mp4" preload="metadata" muted></video>
 <script>Promise.all(['strict/m360.m3u8','strict/m720.m3u8'].map(u=>fetch(u).then(r=>r.text())))
@@ -93,6 +99,11 @@ function serve() {
       });
       fs.createReadStream(file).pipe(res);
     };
+    if (name === 'watch.mp4') { // a ".mp4" link that is really a web page
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': fs.statSync(file).size });
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
     if (file.endsWith('.ts')) setTimeout(send, SEGMENT_DELAY_MS); else send();
   });
   return new Promise((resolve) => server.listen(PORT, '127.0.0.1', () => resolve(server)));

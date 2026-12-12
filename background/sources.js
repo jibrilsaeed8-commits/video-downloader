@@ -4,6 +4,7 @@
  * No chrome.* APIs here; the service worker supplies everything via ctx.
  */
 
+import { isNonMediaType } from './file-check.js';
 import { dedupKey } from './media-utils.js';
 import { sanitizeFilename, extLabel } from './filename-core.js';
 
@@ -38,10 +39,14 @@ function hostOf(url) {
 
 /** Strip notification counters and site suffixes from a page/video title. */
 export function cleanTitle(s) {
-  return String(s == null ? '' : s)
+  const t = String(s == null ? '' : s)
     .replace(/^\s*\(\d+\)\s*/, '')
-    .replace(/\s+(-\s+YouTube|\|\s+Vimeo|on\s+Vimeo)\s*$/i, '')
+    .replace(/\s*\bhttps?:\/\/\S+/gi, '') // links (t.co…) say nothing and eat the name length
+    .replace(/\s+(-\s+YouTube|\|\s+Vimeo|on\s+Vimeo|\/\s+(X|Twitter))\s*$/i, '')
     .trim();
+  // X / Twitter: 'Name on X: "post text"' → 'Name - post text'
+  const post = /^(.+?) on (?:X|Twitter): ["“]([\s\S]*?)["”]?$/.exec(t);
+  return post ? (post[1].trim() + ' - ' + post[2].trim()).trim() : t;
 }
 
 function lockOf(reason) {
@@ -300,7 +305,8 @@ export function buildSources(captures, ctx) {
       continue;
     }
 
-    // progressive file
+    // progressive file — unless it turned out to be a web page / JSON
+    if (c.notMedia || isNonMediaType(c.contentType)) continue;
     const s = base('file:' + dedupKey(c.url), 'file', c);
     const o = fmtOption(c);
     const prev = s.options[0];

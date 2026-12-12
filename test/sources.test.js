@@ -162,6 +162,17 @@ test('cleanTitle', () => {
   assert.equal(cleanTitle('  spaced  '), 'spaced');
 });
 
+test('cleanTitle: X / Twitter posts become "author - text", without links', () => {
+  assert.equal(cleanTitle('SoulFood66 on X: "DEADLY SHOOTING AT MILWAUKEE (Full footage) https://t.co/AbCdEf1234" / X'),
+    'SoulFood66 - DEADLY SHOOTING AT MILWAUKEE (Full footage)');
+  assert.equal(cleanTitle('(3) Takeshi Kovacs on X: "Wczoraj, podczas modłów…" / X'), 'Takeshi Kovacs - Wczoraj, podczas modłów…');
+  assert.equal(cleanTitle('Someone on Twitter: “Look at this https://t.co/x1”'), 'Someone - Look at this');
+  assert.equal(cleanTitle('Name on X: "only a link https://t.co/abc"'), 'Name - only a link');
+  assert.equal(cleanTitle('Watch https://example.com/x now'), 'Watch now');
+  assert.equal(cleanTitle('Home / X'), 'Home');
+  assert.equal(cleanTitle('Tic on X and Y'), 'Tic on X and Y');
+});
+
 test('pickDefault', () => {
   const o = (id, group, height, extra = {}) => ({ id, group, height, ...extra });
   assert.equal(pickDefault([o('a', 'av', 360), o('b', 'av', 720), o('c', 'av', 1440)], '1080'), 'b');
