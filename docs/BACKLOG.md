@@ -10,8 +10,6 @@ each needs its own design before it is built.
   ("DASH not supported yet").
 - Idea: parse the MPD (video + audio adaptation sets), list qualities like HLS, fetch
   segments in the offscreen document and mux with ffmpeg.wasm — the same pipeline HLS uses.
-- Note: the request was written as "MPEG.FLASH"; read here as MPEG-DASH. If it meant
-  Flash video (`.flv`), say so and this entry changes.
 
 ### Livestream downloads
 - Today: live HLS (no `#EXT-X-ENDLIST`) is a locked card ("Live streams aren't supported yet").
