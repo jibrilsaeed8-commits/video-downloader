@@ -127,3 +127,15 @@ test('master: variant width/height/hasAudio', () => {
   assert.equal(by['muxed.m3u8'].hasAudio, true);
   assert.equal(by['nocodecs.m3u8'].hasAudio, true);
 });
+
+test('master: FRAME-RATE kept as frameRate', () => {
+  const r = parseM3U8([
+    '#EXTM3U',
+    '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720,FRAME-RATE=59.940',
+    'a.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=1280x720',
+    'b.m3u8',
+  ].join('\n'), 'https://h.test/m.m3u8');
+  assert.equal(r.variants[0].frameRate, 59.94);
+  assert.equal(r.variants[1].frameRate, null);
+});

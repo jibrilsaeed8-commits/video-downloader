@@ -62,28 +62,32 @@ function estimate(bitsPerSec, duration) {
   return Math.round(bitsPerSec * duration / 8);
 }
 
-/** Order options: av, video, audio; tallest first, then highest bitrate. */
+/** Order options: av, video, audio (MP3 first); tallest first, then highest bitrate. */
 function orderOptions(opts) {
   const g = { av: 0, video: 1, audio: 2 };
   return opts.sort((a, b) =>
     (g[a.group] - g[b.group]) ||
+    (Boolean(b.mp3Kbps) - Boolean(a.mp3Kbps)) ||
     ((b.height || 0) - (a.height || 0)) ||
+    ((b.fps || 0) - (a.fps || 0)) ||
     ((b.bitrateKbps || 0) - (a.bitrateKbps || 0)));
 }
 
 /**
  * Preselected option id. Prefers formats with sound (`av`); falls back to
- * silent `video`, then `audio`. Quality: largest height ≤ preferred, else
- * smallest above; 'highest' = largest.
+ * silent `video`, then `audio` (the MP3 at `audioQuality` when there is one).
+ * Quality: largest height ≤ preferred, else smallest above; 'highest' = largest.
  * @returns {string|null}
  */
-export function pickDefault(options, quality) {
+export function pickDefault(options, quality, audioQuality) {
   if (!options || options.length === 0) return null;
   let pool = options.filter((o) => o.group === 'av');
   if (!pool.length) pool = options.filter((o) => o.group === 'video');
   if (!pool.length) {
     const audio = options.filter((o) => o.group === 'audio');
     if (!audio.length) return options[0].id;
+    const preferred = audio.find((o) => o.mp3Kbps && String(o.mp3Kbps) === String(audioQuality));
+    if (preferred) return preferred.id;
     return audio.reduce((a, b) => ((b.bitrateKbps || 0) > (a.bitrateKbps || 0) ? b : a)).id;
   }
   const withH = pool.filter((o) => o.height);
@@ -134,7 +138,8 @@ export function effectiveFilename(source, option, mode) {
   const custom = source.customName && source.customName.trim();
   let base = custom || source.title || 'video';
   let ext;
-  if (mode === 'audio') {
+  if (option && option.container === 'MP3') ext = '.mp3';
+  else if (mode === 'audio') {
     // HLS audio is remuxed to .m4a; a direct audio file keeps its container.
     ext = source.kind !== 'hls' && option && option.container === 'WEBM' ? '.webm' : '.m4a';
   }
@@ -161,23 +166,45 @@ function fmtOption(c) {
   };
 }
 
+/** CODECS that name a video codec. */
+const VIDEO_CODEC = /avc|hvc|hev|vp0|vp8|vp9|av01|mp4v/i;
+/** MP3 bitrates offered for every source with sound, best first. */
+export const MP3_KBPS = [320, 192, 128];
+/** Height MP3 conversion prefers when it has to take the audio out of a video stream. */
+const MP3_SOURCE_MIN_HEIGHT = 360;
+
 function hlsOptions(info) {
   if (info.kind === 'master') {
-    const opts = info.variants.map((v) => ({
-      id: hash('o:' + v.url),
-      group: v.hasAudio ? 'av' : 'video',
-      container: 'MP4',
-      width: v.width || null,
-      height: v.height || null,
-      bitrateKbps: v.bandwidth ? Math.round(v.bandwidth / 1000) : null,
-      sizeBytes: estimate(v.bandwidth, info.duration),
-      sizeIsEstimate: true,
-      hlsVariantUrl: v.url,
-      hlsAudioUrl: v.audioUrl || null,
-    }));
-    for (const a of info.audioOnly || []) {
+    const opts = info.variants.map((v) => {
+      // A variant with only audio codecs (no resolution) is an audio stream.
+      const audioVariant = !v.height && v.codecs && !VIDEO_CODEC.test(v.codecs);
+      return {
+        id: hash('o:' + v.url),
+        group: audioVariant ? 'audio' : v.hasAudio ? 'av' : 'video',
+        container: audioVariant ? 'M4A' : 'MP4',
+        width: v.width || null,
+        height: v.height || null,
+        fps: v.frameRate ? Math.round(v.frameRate) : null,
+        codecs: v.codecs || null,
+        bitrateKbps: v.bandwidth ? Math.round(v.bandwidth / 1000) : null,
+        sizeBytes: estimate(v.bandwidth, info.duration),
+        sizeIsEstimate: true,
+        hlsVariantUrl: v.url,
+        hlsAudioUrl: v.audioUrl || null,
+      };
+    });
+    // Renditions with the same name (YouTube: two "Default" groups) show once:
+    // the one the best variant plays with.
+    const best = info.variants.reduce((a, b) => (!a || (b.bandwidth || 0) > (a.bandwidth || 0) ? b : a), null);
+    const renditions = (info.audioOnly || []).slice()
+      .sort((a, b) => (b.url === (best && best.audioUrl)) - (a.url === (best && best.audioUrl)));
+    const names = new Set();
+    for (const a of renditions) {
+      const name = a.name || null;
+      if (name && names.has(name)) continue;
+      if (name) names.add(name);
       opts.push({
-        id: hash('o:' + a.url), group: 'audio', container: 'M4A', name: a.name || null,
+        id: hash('o:' + a.url), group: 'audio', container: 'M4A', name,
         width: null, height: null, bitrateKbps: null, sizeBytes: null, sizeIsEstimate: false,
         hlsVariantUrl: a.url, hlsAudioUrl: null,
       });
@@ -187,9 +214,73 @@ function hlsOptions(info) {
   return [];
 }
 
+/** H.264 plays everywhere; VP9/AV1 in MP4 doesn't. */
+function preferVariant(a, b) {
+  const avc = (o) => (o.codecs ? /avc/i.test(o.codecs) : true);
+  if (avc(a) !== avc(b)) return avc(a) ? a : b;
+  return (b.bitrateKbps || 0) > (a.bitrateKbps || 0) ? b : a;
+}
+
+/** One row per quality: options of one group, container, height and fps collapse into the best one. */
+function collapseSameQuality(options) {
+  const kept = new Map();
+  const out = [];
+  for (const o of options) {
+    if (!o.height || o.group === 'audio') { out.push(o); continue; }
+    const key = [o.group, o.container, o.height, o.fps || 0].join('|');
+    const prev = kept.get(key);
+    if (!prev) { kept.set(key, o); out.push(o); continue; }
+    const win = preferVariant(prev, o);
+    if (win !== prev) { out[out.indexOf(prev)] = win; kept.set(key, win); }
+  }
+  return out;
+}
+
+/**
+ * The format MP3s are made from: the best audio-only format (for HLS, the
+ * audio the best variant plays with), else a small stream with sound.
+ * Null when there is no sound, or the source is an MP3 already.
+ */
+function mp3Base(source) {
+  const opts = source.options;
+  if (opts.some((o) => o.container === 'MP3')) return null;
+  const audio = opts.filter((o) => o.group === 'audio');
+  if (audio.length) {
+    const top = opts.filter((o) => o.group === 'av' && o.hlsAudioUrl)
+      .reduce((a, b) => (!a || (b.bitrateKbps || 0) > (a.bitrateKbps || 0) ? b : a), null);
+    const used = top && audio.find((o) => o.hlsVariantUrl === top.hlsAudioUrl);
+    return used || audio.reduce((a, b) => ((b.bitrateKbps || 0) > (a.bitrateKbps || 0) ? b : a));
+  }
+  const av = opts.filter((o) => o.group === 'av');
+  if (!av.length) return null;
+  const tall = av.filter((o) => o.height && o.height >= MP3_SOURCE_MIN_HEIGHT);
+  if (tall.length) return tall.reduce((a, b) => (b.height < a.height || (b.height === a.height && (b.bitrateKbps || 0) < (a.bitrateKbps || 0)) ? b : a));
+  return av.reduce((a, b) => ((b.height || 0) > (a.height || 0) ? b : a));
+}
+
+function mp3Options(source) {
+  const base = mp3Base(source);
+  if (!base) return [];
+  const from = base.hlsVariantUrl || base.url;
+  return MP3_KBPS.map((k) => ({
+    id: hash('o:mp3:' + k + ':' + from),
+    group: 'audio', container: 'MP3', mp3Kbps: k,
+    width: null, height: null, bitrateKbps: k,
+    sizeBytes: estimate(k * 1000, source.duration),
+    sizeIsEstimate: true,
+    url: base.hlsVariantUrl ? null : base.url,
+    hlsVariantUrl: base.hlsVariantUrl || null,
+    hlsAudioUrl: null,
+  }));
+}
+
 function finish(source, settings) {
+  if (!source.locked) {
+    source.options = collapseSameQuality(source.options);
+    source.options = source.options.concat(mp3Options(source));
+  }
   source.options = orderOptions(source.options);
-  source.defaultOption = source.locked ? null : pickDefault(source.options, settings.quality);
+  source.defaultOption = source.locked ? null : pickDefault(source.options, settings.quality, settings.audioQuality);
   const def = source.options.find((o) => o.id === source.defaultOption);
   source.noSound = !!def && def.group === 'video';
   return source;

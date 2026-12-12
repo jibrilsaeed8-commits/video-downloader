@@ -10,6 +10,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maxConcurrent: 3,
   chunks: 4,
   quality: '1080',
+  /** MP3 bitrate (kbps) for "Download as MP3". */
+  audioQuality: '192',
   sort: 'smart',
   hideJunk: true,
   keepHistory: true,
@@ -17,6 +19,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const QUALITIES = ['highest', '1080', '720', '480'];
+const AUDIO_QUALITIES = ['320', '192', '128'];
 const SORTS = ['smart', 'newest', 'oldest'];
 const BOOLS = ['saveAs', 'notify', 'hideJunk', 'keepHistory', 'showFinished'];
 const LEGACY_KEYS = ['folder', 'concurrency', 'saveAs'];
@@ -52,6 +55,7 @@ export function normalizeSettings(raw) {
   out.maxConcurrent = clampInt(flat.maxConcurrent, 1, 6, DEFAULT_SETTINGS.maxConcurrent);
   out.chunks = clampInt(flat.chunks, 1, 16, DEFAULT_SETTINGS.chunks);
   out.quality = QUALITIES.includes(flat.quality) ? flat.quality : DEFAULT_SETTINGS.quality;
+  out.audioQuality = AUDIO_QUALITIES.includes(String(flat.audioQuality)) ? String(flat.audioQuality) : DEFAULT_SETTINGS.audioQuality;
   out.sort = SORTS.includes(flat.sort) ? flat.sort : DEFAULT_SETTINGS.sort;
   return out;
 }

@@ -47,3 +47,22 @@ test('relativeTime', async () => {
   assert.equal(relativeTime(now - 30 * 3600e3, now), 'yesterday');
   assert.match(relativeTime(now - 5 * 86400e3, now), /^\d{1,2} \w{3}$/);
 });
+
+test('optionLabel: MP3 bitrate, fps above 30, bitrate when there is no size', async () => {
+  const { optionLabel, optionShort } = await import('../popup/format.js');
+  assert.equal(optionLabel({ group: 'audio', container: 'MP3', bitrateKbps: 320, mp3Kbps: 320 }), 'MP3 · 320 kbps');
+  assert.equal(optionShort({ group: 'audio', container: 'MP3', bitrateKbps: 192, mp3Kbps: 192 }), 'MP3 192k');
+  assert.equal(optionLabel({ group: 'av', container: 'MP4', width: 1920, height: 1080, fps: 60 }), 'MP4 · 1920×1080 · 60fps');
+  assert.equal(optionLabel({ group: 'av', container: 'MP4', width: 1920, height: 1080, fps: 30 }), 'MP4 · 1920×1080');
+  assert.equal(optionLabel({ group: 'av', container: 'MP4', bitrateKbps: 2400 }), 'MP4 · 2.4 Mbps');
+  assert.equal(optionLabel({ group: 'av', container: 'MP4', bitrateKbps: 800 }), 'MP4 · 800 kbps');
+});
+
+test('progressText: MP3 conversion shows its percentage', async () => {
+  const { progressText, progressFraction } = await import('../popup/format.js');
+  const job = { state: 'muxing', kind: 'convert', option: { mp3Kbps: 192 }, progress: { ratio: 0.456 } };
+  assert.equal(progressText(job), 'Converting to MP3… 46%');
+  assert.equal(progressFraction(job), 0.456);
+  assert.equal(progressText({ ...job, progress: {} }), 'Converting to MP3…');
+  assert.equal(progressText({ state: 'muxing', kind: 'hls', option: {}, progress: {} }), 'Muxing…');
+});

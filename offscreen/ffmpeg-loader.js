@@ -77,11 +77,16 @@ export function terminateFFmpeg() {
  * @param {import('@ffmpeg/ffmpeg').FFmpeg} ffmpeg
  * @param {string[]} args
  * @param {AbortSignal} [signal]
+ * @param {(ratio: number) => void} [onProgress]  ffmpeg's own 0–1 estimate
  */
-export async function execAbortable(ffmpeg, args, signal) {
+export async function execAbortable(ffmpeg, args, signal, onProgress) {
   if (signal && signal.aborted) throw cancelled();
   const onAbort = () => terminateFFmpeg();
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  const onFfProgress = ({ progress }) => {
+    if (typeof progress === 'number' && progress > 0 && progress <= 1) onProgress(progress);
+  };
+  if (onProgress && ffmpeg.on) ffmpeg.on('progress', onFfProgress);
   try {
     const code = await ffmpeg.exec(args);
     if (signal && signal.aborted) throw cancelled();
@@ -91,6 +96,7 @@ export async function execAbortable(ffmpeg, args, signal) {
     throw err;
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
+    if (onProgress && ffmpeg.off) ffmpeg.off('progress', onFfProgress);
   }
 }
 

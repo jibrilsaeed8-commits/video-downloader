@@ -64,6 +64,14 @@ function detailsEl(source, option, a) {
  * @param {object} ctx     {settings, actions}
  * @returns {HTMLElement}
  */
+/** Value shown in the closed quality dropdown: "1080p", "192k", "audio", "—". */
+function selValue(o) {
+  if (!o) return '—';
+  if (o.height) return o.height + 'p';
+  if (o.group === 'audio') return o.bitrateKbps ? o.bitrateKbps + 'k' : 'audio';
+  return '—';
+}
+
 export function renderCard(source, view, ctx) {
   const a = ctx.actions;
   const option = selectedOption(source, view);
@@ -131,7 +139,7 @@ export function renderCard(source, view, ctx) {
     // ---- normal controls: ✎ · quality · split button
     const sel = h('button', {
       class: 'select', title: option ? optionLabel(option) : '', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
-    }, (option && option.container) || '', h('b', { text: option && option.height ? option.height + 'p' : (option && option.group === 'audio' ? 'audio' : '—') }), '▾');
+    }, (option && option.container) || '', h('b', { text: selValue(option) }), '▾');
     sel.addEventListener('click', () => openListbox(sel, source.options, option && option.id, (id) => a.select(source.id, id)));
 
     const more = h('button', { class: 'more', title: 'More', 'aria-label': 'More download options', 'aria-haspopup': 'menu', text: '▾' });
@@ -139,9 +147,9 @@ export function renderCard(source, view, ctx) {
       { label: 'Download', onClick: () => a.download(source, option.id, 'av', false) },
       { label: 'Download as…', hint: 'pick folder', onClick: () => a.download(source, option.id, 'av', true) },
       {
-        label: 'Download audio only',
-        disabled: source.kind === 'file',
-        title: source.kind === 'file' ? 'needs a stream with separate audio' : null,
+        label: 'Download as MP3',
+        disabled: !source.options.some((o) => o.mp3Kbps),
+        title: source.options.some((o) => o.mp3Kbps) ? 'quality set in Settings' : 'this video has no sound',
         onClick: () => a.download(source, option.id, 'audio', false),
       },
       'sep',
@@ -178,7 +186,8 @@ export function patchProgress(root, job, suffix = '') {
     bar.classList.toggle('indet', frac == null);
     bar.firstChild.style.width = frac == null ? '' : Math.round(frac * 100) + '%';
   }
-  if (text) text.textContent = (job.mode === 'audio' ? 'Audio · ' : '') + progressText(job) + suffix;
+  const prefix = job.option && job.option.mp3Kbps ? '' : job.mode === 'audio' ? 'Audio · ' : '';
+  if (text) text.textContent = prefix + progressText(job) + suffix;
 }
 
 /** True when starting this option should ask first (very large HLS). */

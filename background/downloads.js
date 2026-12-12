@@ -24,9 +24,14 @@ const HAS_DOWNLOAD = new Set(['running', 'saving']);
  */
 const SERVER_REFUSED = new Set(['SERVER_FAILED', 'SERVER_FORBIDDEN', 'SERVER_UNAUTHORIZED', 'SERVER_BAD_CONTENT']);
 
-/** Jobs the offscreen document is fetching: HLS streams and refused direct files. */
+/** Jobs the offscreen document is fetching: HLS streams, MP3 conversions and refused direct files. */
 export function usesOffscreen(job) {
-  return job.kind === 'hls' || Boolean(job.viaOffscreen);
+  return usesFfmpeg(job) || Boolean(job.viaOffscreen);
+}
+
+/** Jobs that need ffmpeg, which runs one job at a time. */
+function usesFfmpeg(job) {
+  return job.kind === 'hls' || job.kind === 'convert';
 }
 
 /** A busy offscreen job missing from the offscreen document this long after its start is lost. */
@@ -78,8 +83,10 @@ export function createQueue(deps) {
 
   let seq = 0;
 
+  /** 'hls': offscreen stream download; 'convert': offscreen file fetch + MP3; else chrome.downloads. */
   function kindOf(option) {
-    return option && option.hlsVariantUrl ? 'hls' : 'direct';
+    if (option && option.hlsVariantUrl) return 'hls';
+    return option && option.mp3Kbps ? 'convert' : 'direct';
   }
 
   async function startJob(job) {
@@ -93,6 +100,8 @@ export function createQueue(deps) {
           url: job.option.url, filename: job.filename, saveAs: Boolean(job.saveAs),
         });
         await save(job);
+      } else if (job.kind === 'convert') {
+        await deps.offscreen.fetchFile(job);
       } else {
         await deps.offscreen.start(job);
       }
@@ -101,14 +110,14 @@ export function createQueue(deps) {
     }
   }
 
-  /** The next queued job that fits a free slot (one HLS at a time), from fresh storage. */
+  /** The next queued job that fits a free slot (one ffmpeg job at a time), from fresh storage. */
   async function pickNext() {
     const settings = await deps.getSettings();
     const max = Math.max(1, Math.min(6, settings.maxConcurrent || 3));
     const jobs = await allJobs();
     if (jobs.filter((j) => BUSY.has(j.state)).length >= max) return null;
-    const hlsBusy = jobs.some((j) => j.kind === 'hls' && BUSY.has(j.state));
-    return jobs.find((j) => j.state === 'queued' && !(j.kind === 'hls' && hlsBusy)) || null;
+    const ffmpegBusy = jobs.some((j) => usesFfmpeg(j) && BUSY.has(j.state));
+    return jobs.find((j) => j.state === 'queued' && !(usesFfmpeg(j) && ffmpegBusy)) || null;
   }
 
   // A failed start calls finish() → pump() from inside pump(). The inner call
@@ -253,7 +262,10 @@ export function createQueue(deps) {
   async function handleHlsProgress(msg) {
     const job = await getJob(msg.requestId);
     if (!job || !BUSY.has(job.state)) return;
-    if (msg.phase === 'muxing') job.state = 'muxing';
+    if (msg.phase === 'muxing') {
+      job.state = 'muxing';
+      if (typeof msg.ratio === 'number') job.progress = { ...job.progress, ratio: msg.ratio };
+    }
     else job.progress = { done: msg.done || 0, total: msg.total || 0, bytes: msg.bytes || 0 };
     await save(job);
   }

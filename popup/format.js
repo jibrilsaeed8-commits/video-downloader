@@ -14,19 +14,25 @@ export function humanSize(bytes) {
   return s + ' ' + UNITS[i];
 }
 
-/** "MP4 · 1920×1080", "M4A · 128 kbps", "M4A · English", "MP4" */
+function rateLabel(kbps) {
+  return kbps >= 1000 ? (kbps / 1000).toFixed(1).replace(/\.0$/, '') + ' Mbps' : kbps + ' kbps';
+}
+
+/** "MP4 · 1920×1080 · 60fps", "MP3 · 320 kbps", "M4A · English", "MP4 · 2.4 Mbps" */
 export function optionLabel(o) {
   const parts = [o.container || 'VIDEO'];
   if (o.width && o.height) parts.push(o.width + '×' + o.height);
   else if (o.height) parts.push(o.height + 'p');
   else if (o.group === 'audio' && o.name) parts.push(o.name);
-  else if (o.group === 'audio' && o.bitrateKbps) parts.push(o.bitrateKbps + ' kbps');
+  else if (o.bitrateKbps) parts.push(rateLabel(o.bitrateKbps));
+  if (o.height && o.fps > 30) parts.push(o.fps + 'fps');
   return parts.join(' · ');
 }
 
-/** Short label for the closed dropdown: "MP4 1080p", "M4A". */
+/** Short label for the closed dropdown: "MP4 1080p", "MP3 192k", "M4A". */
 export function optionShort(o) {
   if (!o) return '—';
+  if (o.mp3Kbps) return 'MP3 ' + o.mp3Kbps + 'k';
   return o.height ? (o.container || '') + ' ' + o.height + 'p' : (o.container || 'Audio');
 }
 
@@ -49,7 +55,11 @@ export function progressText(job) {
   const p = job.progress || {};
   switch (job.state) {
     case 'queued': return 'Waiting…';
-    case 'muxing': return 'Muxing…';
+    case 'muxing': {
+      if (!(job.option && job.option.mp3Kbps)) return 'Muxing…';
+      const r = p.ratio;
+      return 'Converting to MP3…' + (typeof r === 'number' && r > 0 && r <= 1 ? ' ' + Math.round(r * 100) + '%' : '');
+    }
     case 'saving': return 'Saving…';
     case 'running':
       if (job.kind === 'hls') {
@@ -64,6 +74,7 @@ export function progressText(job) {
 /** 0–1 progress fraction, or null when indeterminate. */
 export function progressFraction(job) {
   const p = job.progress || {};
+  if (job.state === 'muxing' && typeof p.ratio === 'number' && p.ratio > 0 && p.ratio <= 1) return p.ratio;
   if (job.state === 'muxing' || job.state === 'saving') return 1;
   if (job.state !== 'running' || !p.total) return null;
   return job.kind === 'hls' ? p.done / p.total : p.bytes / p.total;

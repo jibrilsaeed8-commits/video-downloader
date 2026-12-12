@@ -41,6 +41,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (type === 'hls.download') {
     const { requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency } = message;
     const mode = message.mode === 'audio' ? 'audio' : 'av';
+    const mp3 = mp3Request(message);
     if (activeDownloads.has(requestId)) {
       sendResponse({ ok: false, error: 'duplicate requestId' });
       return false;
@@ -48,7 +49,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const ctrl = new AbortController();
     activeDownloads.set(requestId, ctrl);
 
-    runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal, mode)
+    runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal, mp3 ? 'audio' : mode, mp3)
       .then((result) => finished({ requestId, ok: true, ...result }))
       .catch((err) => {
         const cancelled = isAbort(err) || ctrl.signal.aborted;
@@ -73,7 +74,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     const ctrl = new AbortController();
     activeDownloads.set(requestId, ctrl);
-    runFile(requestId, url, ctrl.signal)
+    runFile(requestId, url, ctrl.signal, mp3Request(message))
       .then((result) => finished({ requestId, ok: true, ...result }))
       .catch((err) => {
         const cancelled = isAbort(err) || ctrl.signal.aborted;
@@ -107,6 +108,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return false;
 });
 
+/** `{kbps, title}` when the request asks for an MP3, else null. */
+function mp3Request(message) {
+  const kbps = Number(message.mp3Kbps);
+  if (![320, 192, 128].includes(kbps)) return null;
+  return { kbps, title: typeof message.title === 'string' ? message.title : '' };
+}
+
+/** ffmpeg arguments that encode the input's first audio track to MP3. */
+function mp3Args(mp3) {
+  const args = ['-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', mp3.kbps + 'k'];
+  if (mp3.title) args.push('-metadata', 'title=' + mp3.title);
+  return args;
+}
+
+/** Send conversion progress at most every FILE_PROGRESS_MS. */
+function ratioReporter(requestId) {
+  let last = 0;
+  return (ratio) => {
+    if (Date.now() - last < FILE_PROGRESS_MS) return;
+    last = Date.now();
+    chrome.runtime.sendMessage({ type: 'hls.progress', requestId, phase: 'muxing', ratio }).catch(() => {});
+  };
+}
+
+/** ffmpeg failing to find an audio track is the usual reason a conversion fails. */
+function conversionError(err) {
+  if (isAbort(err)) return err;
+  return new Error('Couldn\u2019t convert to MP3 \u2014 this video may have no sound.');
+}
+
 function finished(msg) {
   chrome.runtime.sendMessage({ type: 'hls.finished', ...msg }).catch(() => {
     // SW unreachable: nobody can save this blob, so free it.
@@ -126,10 +157,13 @@ const FILE_PROGRESS_MS = 500;
  * rule adds the site's Referer to this request (it can't reach chrome.downloads).
  * @returns {Promise<{blobUrl: string, sizeBytes: number}>}
  */
-async function runFile(requestId, url, signal) {
+async function runFile(requestId, url, signal, mp3 = null) {
+  // Load ffmpeg before the download, so a missing vendor file fails fast.
+  const ffmpeg = mp3 ? await getFFmpeg() : null;
   const res = await fetch(url, { signal, credentials: 'include' });
   if (!res.ok) throw new Error('Server refused the file (HTTP ' + res.status + ')');
   const total = Number(res.headers.get('content-length')) || 0;
+  if (mp3 && total > MAX_CONVERT_BYTES) throw new Error('This file is too big to convert to MP3 in the browser.');
   const reader = res.body.getReader();
   const chunks = [];
   let bytes = 0;
@@ -145,7 +179,36 @@ async function runFile(requestId, url, signal) {
     }
   }
   const blob = new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' });
-  return { blobUrl: URL.createObjectURL(blob), sizeBytes: blob.size };
+  if (!mp3) return { blobUrl: URL.createObjectURL(blob), sizeBytes: blob.size };
+  chunks.length = 0;
+  if (blob.size > MAX_CONVERT_BYTES) throw new Error('This file is too big to convert to MP3 in the browser.');
+  return convertToMp3(ffmpeg, requestId, blob, signal, mp3);
+}
+
+/** Inputs bigger than this don't fit ffmpeg.wasm's memory alongside the output. */
+const MAX_CONVERT_BYTES = 1536 * 1024 * 1024;
+
+/** Encode a downloaded file's audio to MP3 in ffmpeg's virtual FS. */
+async function convertToMp3(ffmpeg, requestId, blob, signal, mp3) {
+  chrome.runtime.sendMessage({ type: 'hls.progress', requestId, phase: 'muxing' }).catch(() => {});
+  const tag = 'f' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  const inFile = tag + '_in';
+  const outFile = tag + '_out.mp3';
+  try {
+    await ffmpeg.writeFile(inFile, new Uint8Array(await blob.arrayBuffer()));
+    try {
+      await execAbortable(ffmpeg, ['-i', inFile, ...mp3Args(mp3), outFile], signal, ratioReporter(requestId));
+    } catch (err) { throw conversionError(err); }
+    try { await ffmpeg.deleteFile(inFile); } catch { /* ignore */ }
+    const out = toBytes(await ffmpeg.readFile(outFile));
+    if (signal.aborted) throw new Error('cancelled');
+    return { blobUrl: URL.createObjectURL(new Blob([out], { type: 'audio/mpeg' })), sizeBytes: out.byteLength };
+  } finally {
+    if (isLive(ffmpeg)) {
+      try { await ffmpeg.deleteFile(inFile); } catch { /* gone */ }
+      try { await ffmpeg.deleteFile(outFile); } catch { /* not created */ }
+    }
+  }
 }
 
 // ============================================================
@@ -194,9 +257,10 @@ async function handleProbe(url) {
  * @param {AbortSignal} signal
  * @param {'av'|'audio'} [mode]  'audio': only the audio, as .m4a — from the
  *   separate audio rendition when there is one, else stripped from the variant
+ * @param {{kbps: number, title: string}|null} [mp3]  encode the audio to MP3 (mode 'audio')
  * @returns {Promise<{blobUrl: string, sizeBytes: number}>}
  */
-async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode = 'av') {
+async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode = 'av', mp3 = null) {
   const progress = (extra) => {
     chrome.runtime.sendMessage({ type: 'hls.progress', requestId, ...extra })
       .catch(() => { /* SW asleep / popup closed */ });
@@ -222,7 +286,7 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
 
   const total = tracks.reduce((n, t) => n + t.segments.length, 0);
   const written = new Set();
-  const outFile = tag + (audioOnly ? '_out.m4a' : '_out.mp4');
+  const outFile = tag + (mp3 ? '_out.mp3' : audioOnly ? '_out.m4a' : '_out.mp4');
   let done = 0;
   let bytes = 0;
 
@@ -248,15 +312,24 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
 
     const args = [];
     for (const t of tracks) args.push('-i', 'concat:' + t.files.join('|'));
-    if (audioOnly) {
-      args.push('-vn', '-c:a', 'copy');
+    if (mp3) {
+      args.push(...mp3Args(mp3), outFile);
     } else {
-      if (tracks.length > 1) args.push('-map', '0:v:0?', '-map', '1:a:0');
-      args.push('-c', 'copy');
+      if (audioOnly) {
+        args.push('-vn', '-c:a', 'copy');
+      } else {
+        if (tracks.length > 1) args.push('-map', '0:v:0?', '-map', '1:a:0');
+        args.push('-c', 'copy');
+      }
+      args.push('-bsf:a', 'aac_adtstoasc', outFile);
     }
-    args.push('-bsf:a', 'aac_adtstoasc', outFile);
 
-    await execAbortable(ffmpeg, args, signal);
+    if (mp3) {
+      try { await execAbortable(ffmpeg, args, signal, ratioReporter(requestId)); }
+      catch (err) { throw conversionError(err); }
+    } else {
+      await execAbortable(ffmpeg, args, signal);
+    }
 
     // Free inputs before reading the output back (lower peak memory).
     await deleteAll(ffmpeg, written);
@@ -264,7 +337,8 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
     try { await ffmpeg.deleteFile(outFile); } catch { /* ignore */ }
     if (signal.aborted) throw new Error('cancelled');
 
-    const blobUrl = URL.createObjectURL(new Blob([out], { type: audioOnly ? 'audio/mp4' : 'video/mp4' }));
+    const type = mp3 ? 'audio/mpeg' : audioOnly ? 'audio/mp4' : 'video/mp4';
+    const blobUrl = URL.createObjectURL(new Blob([out], { type }));
     return { blobUrl, sizeBytes: out.byteLength };
   } finally {
     // On failure/cancel, clean up whatever reached the FS — unless the

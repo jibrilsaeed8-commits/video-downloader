@@ -132,6 +132,7 @@ export function parseM3U8(text, baseUrl) {
           bandwidth: pendingVariant['BANDWIDTH'] ? parseInt(pendingVariant['BANDWIDTH'], 10) : 0,
           resolution: pendingVariant['RESOLUTION'] || null,
           codecs: pendingVariant['CODECS'] || null,
+          frameRate: parseFloat(pendingVariant['FRAME-RATE']) || null,
           name: variantName(pendingVariant),
           audioGroup: pendingVariant['AUDIO'] || null,
         });

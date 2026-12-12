@@ -6,7 +6,7 @@ test('empty input gives defaults', () => {
   assert.deepEqual(normalizeSettings({}), DEFAULT_SETTINGS);
   assert.deepEqual(DEFAULT_SETTINGS, {
     folder: '', saveAs: false, notify: true, maxConcurrent: 3, chunks: 4,
-    quality: '1080', sort: 'smart', hideJunk: true, keepHistory: true, showFinished: true,
+    quality: '1080', audioQuality: '192', sort: 'smart', hideJunk: true, keepHistory: true, showFinished: true,
   });
 });
 
@@ -43,4 +43,12 @@ test('booleans and folder are type-checked', () => {
   assert.equal(s.notify, true);
   assert.equal(s.folder, '');
   assert.equal(s.hideJunk, false);
+});
+
+test('audioQuality: MP3 bitrate, default 192, numbers from the select accepted', async () => {
+  const { normalizeSettings, DEFAULT_SETTINGS } = await import('../background/settings.js');
+  assert.equal(DEFAULT_SETTINGS.audioQuality, '192');
+  assert.equal(normalizeSettings({ settings: { audioQuality: 320 } }).audioQuality, '320');
+  assert.equal(normalizeSettings({ settings: { audioQuality: '128' } }).audioQuality, '128');
+  assert.equal(normalizeSettings({ settings: { audioQuality: '999' } }).audioQuality, '192');
 });

@@ -410,12 +410,17 @@ const queue = createQueue({
         audioPlaylistUrl: job.option.hlsAudioUrl || null,
         concurrency: (await getSettings()).chunks,
         mode: job.mode,
+        mp3Kbps: job.option.mp3Kbps || null,
+        title: (job.meta && job.meta.name) || '',
       });
       if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the job');
     },
     async fetchFile(job) {
       await ensureOffscreen();
-      const reply = await chrome.runtime.sendMessage({ type: 'file.download', requestId: job.id, url: job.option.url });
+      const reply = await chrome.runtime.sendMessage({
+        type: 'file.download', requestId: job.id, url: job.option.url,
+        mp3Kbps: job.option.mp3Kbps || null, title: (job.meta && job.meta.name) || '',
+      });
       if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the download');
     },
     async cancel(jobId) {
@@ -475,10 +480,10 @@ onSettingsChanged(() => {
 // Popup requests
 // =============================================================================
 
-function pickAudioOption(source) {
-  const audio = source.options.filter((o) => o.group === 'audio');
-  audio.sort((a, b) => (b.bitrateKbps || 0) - (a.bitrateKbps || 0));
-  return audio[0] || null;
+/** The MP3 option at the user's audio quality (else the first MP3). */
+function pickMp3Option(source, audioQuality) {
+  const mp3 = source.options.filter((o) => o.mp3Kbps);
+  return mp3.find((o) => String(o.mp3Kbps) === String(audioQuality)) || mp3[0] || null;
 }
 
 async function startDownload({ tabId, sourceId, optionId, mode, saveAs }) {
@@ -488,20 +493,18 @@ async function startDownload({ tabId, sourceId, optionId, mode, saveAs }) {
   if (source.locked) throw new Error('This video is locked by the site.');
   if (source.kind === 'dash') throw new Error('DASH not supported yet');
 
+  const settings = await getSettings();
   let option;
   if (mode === 'audio') {
-    if (source.kind === 'file') throw new Error('needs a stream with separate audio');
-    option = pickAudioOption(source);
-    if (!option && source.kind === 'hls') {
-      option = source.options.find((o) => o.id === optionId) || source.options.find((o) => o.id === source.defaultOption);
-    }
-    if (!option) throw new Error('No audio-only format for this video.');
+    option = pickMp3Option(source, settings.audioQuality);
+    if (!option) throw new Error('This video has no sound to save as MP3.');
   } else {
     option = source.options.find((o) => o.id === optionId) || source.options.find((o) => o.id === source.defaultOption);
     if (!option) throw new Error('No downloadable format.');
   }
+  // An audio format picked in the list downloads as audio, from any button.
+  if (option.group === 'audio') mode = 'audio';
 
-  const settings = await getSettings();
   const job = await queue.enqueue({
     sourceId, tabId, option, mode: mode === 'audio' ? 'audio' : 'av',
     filename: joinDownloadPath(settings.folder, effectiveFilename(source, option, mode)),

@@ -13,6 +13,8 @@ function cap(o) {
 function ctx(o = {}) {
   return { settings: S, hls: {}, mainVideo: null, renames: {}, hidden: new Set(), pageTitle: 'Page', favicon: null, reveal: false, ...o };
 }
+/** Options the site offers (not the MP3 conversions added to every card with sound). */
+const notMp3 = (o) => !o.mp3Kbps;
 const yt = (o) => cap({ extractor: true, source: 'youtube', videoId: 'v1', title: 'My Video', duration: 600, pageUrl: 'https://www.youtube.com/watch?v=v1', ...o });
 
 test('groups extractor formats by videoId', () => {
@@ -25,8 +27,9 @@ test('groups extractor formats by videoId', () => {
   const s = sources[0];
   assert.equal(s.kind, 'fmt');
   assert.equal(s.title, 'My Video');
-  assert.equal(s.options.length, 3);
-  assert.deepEqual(s.options.map((o) => o.group).sort(), ['audio', 'av', 'video']);
+  const own = s.options.filter(notMp3);
+  assert.equal(own.length, 3);
+  assert.deepEqual(own.map((o) => o.group).sort(), ['audio', 'av', 'video']);
   assert.equal(s.locked, null);
 });
 
@@ -40,7 +43,7 @@ test('mixed ciphered and clear', () => {
   ], ctx());
   assert.equal(sources.length, 1);
   assert.equal(sources[0].locked, null);
-  assert.equal(sources[0].options.length, 2);
+  assert.equal(sources[0].options.filter(notMp3).length, 2);
 });
 
 test('all ciphered → locked', () => {
@@ -72,7 +75,7 @@ test('master with variants and separate audio', () => {
   const av = s.options.filter((o) => o.group === 'av');
   assert.equal(av.length, 2);
   assert.ok(av.every((o) => o.hlsAudioUrl === 'https://cdn.test/aud.m3u8'));
-  assert.equal(s.options.filter((o) => o.group === 'audio').length, 1);
+  assert.equal(s.options.filter((o) => o.group === 'audio' && notMp3(o)).length, 1);
   assert.equal(s.options.find((o) => o.id === s.defaultOption).height, 1080);
 });
 
@@ -91,7 +94,7 @@ test('folds media playlist into later master', () => {
   assert.equal(before.sources.length, 1);
   const after = buildSources([media, master], ctx({ hls: { [media.url]: mediaInfo, [MASTER]: masterInfo } }));
   assert.equal(after.sources.length, 1);
-  assert.equal(after.sources[0].options.length, 3);
+  assert.equal(after.sources[0].options.filter(notMp3).length, 3);
 });
 
 test('encrypted and live hls locked', () => {
@@ -246,7 +249,7 @@ test('one-quality masters of the same video merge into one card', () => {
   const caps = urls.map((url) => cap({ url, kind: 'hls' }));
   const { sources } = buildSources(caps, ctx({ hls }));
   assert.equal(sources.length, 1);
-  assert.deepEqual(sources[0].options.map((o) => o.height).sort((a, b) => a - b), [240, 720, 1080]);
+  assert.deepEqual(sources[0].options.filter(notMp3).map((o) => o.height).sort((a, b) => a - b), [240, 720, 1080]);
   assert.equal(sources[0].options.find((o) => o.id === sources[0].defaultOption).height, 1080);
   assert.equal(sources[0].urls.length, 3);
   // Same id whatever order the probes land in (renames/hidden key on it).
@@ -269,4 +272,91 @@ test('an unprobed or failed hls is not merged into a probed one', () => {
     ctx({ hls: { [a]: qMaster('a', 720, 4_000_000) } }));
   assert.equal(sources.length, 2);
   assert.ok(sources.some((s) => s.probing));
+});
+
+// ---- one row per quality; MP3 as the main audio format
+
+const YT_MASTER = 'https://manifest.test/hls_variant/master.m3u8';
+const ytMasterInfo = {
+  ok: true, kind: 'master', duration: 3146, encrypted: false, live: false, segments: 600,
+  variants: [
+    { url: 'https://m.test/144-avc-hi', width: 256, height: 144, bandwidth: 290_000, codecs: 'avc1.4d400c,mp4a.40.5', audioUrl: 'https://m.test/a-hi', hasAudio: true },
+    { url: 'https://m.test/144-avc-lo', width: 256, height: 144, bandwidth: 180_000, codecs: 'avc1.4d400c,mp4a.40.5', audioUrl: 'https://m.test/a-lo', hasAudio: true },
+    { url: 'https://m.test/144-vp9', width: 256, height: 144, bandwidth: 300_000, codecs: 'vp09.00.11.08,mp4a.40.5', audioUrl: 'https://m.test/a-hi', hasAudio: true },
+    { url: 'https://m.test/720-avc', width: 1280, height: 720, bandwidth: 2_000_000, codecs: 'avc1.4d401f,mp4a.40.2', audioUrl: 'https://m.test/a-hi', hasAudio: true },
+    { url: 'https://m.test/720-avc-60', width: 1280, height: 720, bandwidth: 3_000_000, frameRate: 60, codecs: 'avc1.4d4020,mp4a.40.2', audioUrl: 'https://m.test/a-hi', hasAudio: true },
+    { url: 'https://m.test/audio-variant', width: null, height: null, bandwidth: 130_000, codecs: 'mp4a.40.2', audioUrl: null, hasAudio: true },
+  ],
+  audioOnly: [{ url: 'https://m.test/a-lo', name: 'Default' }, { url: 'https://m.test/a-hi', name: 'Default' }],
+};
+
+test('one row per quality: same height collapses to the H.264 variant with the most bandwidth', () => {
+  const { sources } = buildSources([cap({ url: YT_MASTER, kind: 'hls' })], ctx({ hls: { [YT_MASTER]: ytMasterInfo } }));
+  const av = sources[0].options.filter((o) => o.group === 'av');
+  assert.deepEqual(av.map((o) => o.hlsVariantUrl), ['https://m.test/720-avc-60', 'https://m.test/720-avc', 'https://m.test/144-avc-hi']);
+  assert.equal(av[0].fps, 60);
+});
+
+test('an audio-only variant goes to the audio group; renditions with the same name show once', () => {
+  const { sources } = buildSources([cap({ url: YT_MASTER, kind: 'hls' })], ctx({ hls: { [YT_MASTER]: ytMasterInfo } }));
+  const audio = sources[0].options.filter((o) => o.group === 'audio' && o.container !== 'MP3');
+  assert.deepEqual(audio.map((o) => o.hlsVariantUrl).sort(), ['https://m.test/a-hi', 'https://m.test/audio-variant']);
+  assert.equal(audio.filter((o) => o.name === 'Default').length, 1);
+});
+
+test('MP3 320/192/128 come first in the audio group, made from the best audio', () => {
+  const { sources } = buildSources([cap({ url: YT_MASTER, kind: 'hls' })], ctx({ hls: { [YT_MASTER]: ytMasterInfo } }));
+  const audio = sources[0].options.filter((o) => o.group === 'audio');
+  const mp3 = audio.slice(0, 3);
+  assert.deepEqual(mp3.map((o) => [o.container, o.mp3Kbps]), [['MP3', 320], ['MP3', 192], ['MP3', 128]]);
+  // the audio the top-quality variant uses
+  assert.ok(mp3.every((o) => o.hlsVariantUrl === 'https://m.test/a-hi' && o.hlsAudioUrl === null));
+  assert.equal(mp3[1].sizeBytes, Math.round(192_000 * 3146 / 8));
+  assert.equal(mp3[1].sizeIsEstimate, true);
+});
+
+test('MP3 from a muxed stream uses a small variant with sound (360p or more)', () => {
+  const info = {
+    ok: true, kind: 'master', duration: 100, encrypted: false, live: false, segments: 10, audioOnly: [],
+    variants: [240, 480, 1080].map((hgt) => ({ url: `https://m.test/${hgt}`, width: hgt * 2, height: hgt, bandwidth: hgt * 1000, audioUrl: null, hasAudio: true })),
+  };
+  const { sources } = buildSources([cap({ url: MASTER, kind: 'hls' })], ctx({ hls: { [MASTER]: info } }));
+  const mp3 = sources[0].options.filter((o) => o.container === 'MP3');
+  assert.equal(mp3.length, 3);
+  assert.ok(mp3.every((o) => o.hlsVariantUrl === 'https://m.test/480'));
+});
+
+test('a plain video file gets MP3 options from its own URL; silent video and MP3 files get none', () => {
+  const { sources } = buildSources([cap({ url: 'https://v.test/clip.mp4', contentLength: 9_000_000, duration: 60 })], ctx());
+  const mp3 = sources[0].options.filter((o) => o.container === 'MP3');
+  assert.deepEqual(mp3.map((o) => o.mp3Kbps), [320, 192, 128]);
+  assert.ok(mp3.every((o) => o.url === 'https://v.test/clip.mp4' && !o.hlsVariantUrl));
+  assert.equal(sources[0].options.find((o) => o.id === sources[0].defaultOption).container, 'MP4');
+
+  const silent = buildSources([yt({ url: 'https://g/v1', group: 'video', height: 1080 })], ctx()).sources[0];
+  assert.equal(silent.options.filter((o) => o.container === 'MP3').length, 0);
+  const song = buildSources([cap({ url: 'https://v.test/song.mp3', container: 'MP3', contentLength: 4e6 })], ctx()).sources[0];
+  assert.equal(song.options.filter((o) => o.mp3Kbps).length, 0);
+});
+
+test('extractor audio formats feed the MP3 options (highest bitrate)', () => {
+  const { sources } = buildSources([
+    yt({ url: 'https://g/1', group: 'av', height: 360, width: 640, container: 'MP4' }),
+    yt({ url: 'https://g/a1', group: 'audio', bitrateKbps: 64, container: 'M4A' }),
+    yt({ url: 'https://g/a2', group: 'audio', bitrateKbps: 128, container: 'M4A' }),
+  ], ctx());
+  const mp3 = sources[0].options.filter((o) => o.container === 'MP3');
+  assert.ok(mp3.length === 3 && mp3.every((o) => o.url === 'https://g/a2'));
+});
+
+test('pickDefault: for audio-only sources the MP3 at the audio-quality setting wins', () => {
+  const o = (id, extra) => ({ id, group: 'audio', ...extra });
+  const opts = [o('m320', { container: 'MP3', mp3Kbps: 320, bitrateKbps: 320 }), o('m192', { container: 'MP3', mp3Kbps: 192, bitrateKbps: 192 }), o('orig', { container: 'M4A' })];
+  assert.equal(pickDefault(opts, '1080', '192'), 'm192');
+  assert.equal(pickDefault(opts, '1080'), 'm320');
+});
+
+test('effectiveFilename: MP3 options save as .mp3', () => {
+  assert.equal(effectiveFilename({ kind: 'hls', title: 'Album' }, { container: 'MP3', group: 'audio', mp3Kbps: 192 }, 'audio'), 'Album.mp3');
+  assert.equal(effectiveFilename({ kind: 'file', title: 'Clip' }, { container: 'MP3', group: 'audio', mp3Kbps: 128 }, 'av'), 'Clip.mp3');
 });

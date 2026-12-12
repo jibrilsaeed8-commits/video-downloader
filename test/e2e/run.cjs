@@ -262,6 +262,55 @@ function streams(file) {
       await popup.close();
       await nv.page.close();
     });
+    await check('9. MP3: picked from the stream list, and "Download as MP3" on a file', async () => {
+      const strict = await openPage('strict.html');
+      await strict.page.waitForTimeout(1500);
+      const popup = await openPopup(strict.tabId);
+      const hlsCard = '.card:has(.badge.hls)';
+      const fileCard = '.card:has(.badge.file)';
+      await popup.waitForSelector(hlsCard, { timeout: 15000 });
+      for (const again of await popup.$$('.card button.link-btn:text("Again")')) await again.click();
+      await popup.waitForSelector(hlsCard + ' .split .main', { timeout: 15000 });
+
+      await popup.click(hlsCard + ' .select');
+      const rows = await popup.$$eval('.pop[role=listbox] .item', (els) => els.map((e) => e.textContent));
+      const mp3Rows = rows.filter((r) => r.startsWith('MP3'));
+      expect(mp3Rows.length === 3 && /320 kbps/.test(mp3Rows[0]), 'expected MP3 320/192/128 rows, got: ' + rows.join(' | '));
+      await popup.click('.pop[role=listbox] .item:has-text("MP3 · 192 kbps")');
+      const sel = await popup.$eval(hlsCard + ' .select', (b) => b.innerText);
+      expect(/MP3/.test(sel) && /192k/.test(sel), 'dropdown should show MP3 192k, got "' + sel + '"');
+
+      // Playwright stores downloads under random names: check the newest file's
+      // codec, and the name the extension asked for in its history.
+      const newest = () => files().map((f) => path.join(dlDir, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+      const checkMp3 = async (what) => {
+        const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'csv=p=0', newest()]);
+        const out = r.stdout.toString().trim();
+        expect(out === 'mp3,audio', what + ' should hold only an MP3 audio stream, got: ' + out);
+        const { history } = await sw.evaluate(() => chrome.storage.local.get('history'));
+        expect(/\.mp3$/.test(history[0].filename), what + ' saved as "' + history[0].filename + '"');
+      };
+      const finishedOk = (card, what) => waitFor(async () => {
+        if (await popup.$(card + ' .err')) throw new Error(what + ' failed: ' + await popup.$eval(card + ' .err', (e) => e.textContent));
+        return /Downloaded/.test(await popup.$eval(card, (c) => c.innerText).catch(() => ''));
+      }, 90000, what + ' Downloaded');
+
+      let before = files().length;
+      await popup.click(hlsCard + ' .split .main');
+      await finishedOk(hlsCard, 'stream MP3');
+      await waitFor(() => files().length > before, 10000, 'stream MP3 on disk');
+      await checkMp3('stream MP3');
+
+      await popup.waitForSelector(fileCard + ' .split .more', { timeout: 5000 });
+      before = files().length;
+      await popup.click(fileCard + ' .split .more');
+      await popup.click('.pop[role=menu] .item:has-text("Download as MP3")');
+      await finishedOk(fileCard, 'file MP3');
+      await waitFor(() => files().length > before, 10000, 'file MP3 on disk');
+      await checkMp3('file MP3');
+      await popup.close();
+      await strict.page.close();
+    });
   } finally {
     await ctx.close();
     server.close();

@@ -11,7 +11,7 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 | Format | Detection | Download | Notes |
 |---|---|---|---|
 | MP4 / WebM / MOV direct | Yes | Yes | Via network sniffer + DOM scan |
-| HLS (`.m3u8`) | Yes | Yes — muxed to MP4, or audio only (.m4a) | Separate audio renditions are merged in. Requires ffmpeg.wasm vendor files |
+| HLS (`.m3u8`) | Yes | Yes — muxed to MP4, MP3 (320/192/128 kbps), or original audio (.m4a) | Separate audio renditions are merged in. Requires ffmpeg.wasm vendor files |
 | HLS encrypted (AES-128) / live | Detected | Disabled | Shown as a locked card |
 | DASH (`.mpd`) | Detected | Disabled | Listed in UI; mux not yet implemented |
 | Vimeo public videos | Yes (extractor) | Yes | Progressive streams only |
@@ -63,9 +63,10 @@ See `vendor/ffmpeg/README.md` for the exact CDN URLs and a download snippet.
 1. **Browse** to a page with a video and **play** it (many sites only load the stream once it plays).
 2. **Click the Video Downloader icon.** The badge shows how many videos were found.
 3. Each video is a **card**: thumbnail, title, a quality dropdown and a **⤓ Get** button.
-   - The dropdown is grouped into **Video + audio**, **Video only — no sound** and **Audio only**, with sizes (≈ = estimate). It starts on your preferred quality with sound.
+   - The dropdown is grouped into **Video + audio**, **Video only — no sound** and **Audio only**, with sizes (≈ = estimate). It starts on your preferred quality with sound. One row per quality (a stream's duplicate copies of the same quality are folded into the H.264 one); 50/60 fps rows say so.
+   - **Audio only** starts with **MP3 · 320 / 192 / 128 kbps** for every video with sound — streams and plain files alike — converted in the browser by ffmpeg.wasm. The site's own audio (M4A) follows, when it has one.
    - **✎** renames the file. **✕** hides the card.
-   - The **▾** menu next to ⤓ Get: Download · Download as… (pick a folder) · Download audio only · Copy URL · Details.
+   - The **▾** menu next to ⤓ Get: Download · Download as… (pick a folder) · Download as MP3 (at the MP3 quality in Settings, 192 kbps by default) · Copy URL · Details.
 4. Progress shows on the card and keeps going if you close the popup. Downloads whose card is gone (page changed, list cleared) show in the **Downloads** strip at the top; only **Cancel** stops a download.
 5. Footer: **⚙** Settings · **No video?** (tips + Force detection) · **🕘** History · **📁** open the downloads folder · **🗑** clear the list.
 
@@ -96,7 +97,7 @@ Settings from v0.1 (subfolder, parallel chunks, Ask where to save) are migrated 
 
 ## Architecture
 
-The extension has four parts. The **service worker** (`background/`) captures media URLs (`webRequest` sniffer plus content-script reports), probes HLS playlists, groups captures into one card per source (`sources.js`; one-quality-per-playlist HLS of the same length becomes one card), sets the site's Referer for its own requests (`referer.js`), and runs the download queue (`downloads.js`): direct files via `chrome.downloads`, HLS via the offscreen document, with history and notifications. The **content scripts** (`content/`) scan the DOM for `<video>` elements, hook JS-assigned `src` in the page's `MAIN` world, report the page's main video, and read Vimeo `playerConfig` / YouTube player responses. The **popup** (`popup/`, plain ES modules) subscribes to the service worker over a `ui` port and renders cards, the Downloads strip, Settings, History and "No video?". The **offscreen document** (`offscreen/`) fetches HLS segments straight into ffmpeg.wasm's virtual filesystem, muxes them (video + separate audio, or audio only), and hands a blob URL back to the queue to save.
+The extension has four parts. The **service worker** (`background/`) captures media URLs (`webRequest` sniffer plus content-script reports), probes HLS playlists, groups captures into one card per source (`sources.js`; one-quality-per-playlist HLS of the same length becomes one card), sets the site's Referer for its own requests (`referer.js`), and runs the download queue (`downloads.js`): direct files via `chrome.downloads`, HLS via the offscreen document, with history and notifications. The **content scripts** (`content/`) scan the DOM for `<video>` elements, hook JS-assigned `src` in the page's `MAIN` world, report the page's main video, and read Vimeo `playerConfig` / YouTube player responses. The **popup** (`popup/`, plain ES modules) subscribes to the service worker over a `ui` port and renders cards, the Downloads strip, Settings, History and "No video?". The **offscreen document** (`offscreen/`) fetches HLS segments straight into ffmpeg.wasm's virtual filesystem, muxes them (video + separate audio, or audio only), encodes MP3s (from a stream or a fetched file, up to 1.5 GB), and hands a blob URL back to the queue to save.
 
 ---
 
