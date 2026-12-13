@@ -383,6 +383,22 @@ function streams(file) {
       await popup.close();
       await d.page.close();
     });
+    await check('14. a card hidden after "N hidden" was clicked still hides', async () => {
+      const p = await openPage('index.html');
+      const popup = await openPopup(p.tabId);
+      const card = '.card:has(.badge.hls)';
+      await popup.waitForSelector(card + ' .x-btn', { timeout: 15000 });
+      const hiddenText = () => popup.$eval('#hidden-link', (l) => (l.hidden ? '' : l.textContent)).catch(() => '');
+      await popup.click(card + ' .x-btn');
+      await waitFor(async () => !(await popup.$(card)) && /1 hidden/.test(await hiddenText()), 5000, 'card hidden');
+      await popup.click('#hidden-link');
+      await waitFor(async () => Boolean(await popup.$(card)), 5000, 'card revealed');
+      await popup.click(card + ' .x-btn');
+      await waitFor(async () => !(await popup.$(card)), 5000, 'card hidden again after reveal');
+      expect(/1 hidden/.test(await hiddenText()), 'expected "1 hidden" after hiding again, got "' + await hiddenText() + '"');
+      await popup.close();
+      await p.page.close();
+    });
     await check('13. DASH pieces named like files (.m4v) get no FILE cards; the DASH card gets a frame', async () => {
       const d = await openPage('dashm4v.html');
       const popup = await openPopup(d.tabId);

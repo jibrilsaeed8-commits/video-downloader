@@ -579,9 +579,11 @@ export function buildSources(captures, ctx) {
     finish(s, settings);
     delete s._ciphered; delete s._live; delete s._hint; delete s.key;
 
+    // "N hidden" (reveal) shows the junk-filtered cards and clears the user's
+    // hidden list; a card hidden after that hides again.
     const userHidden = ctx.hidden && ctx.hidden.has(s.id);
-    const junk = settings.hideJunk && isJunk(s, ctx.mainVideo);
-    if (!ctx.reveal && (userHidden || junk)) { hiddenCount++; continue; }
+    const junk = !ctx.reveal && settings.hideJunk && isJunk(s, ctx.mainVideo);
+    if (userHidden || junk) { hiddenCount++; continue; }
     all.push(s);
   }
 

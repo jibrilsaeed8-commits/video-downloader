@@ -647,7 +647,14 @@ const HANDLERS = {
     if (s) requestFrames(m.tabId, [s], true);
     return {};
   },
-  async revealHidden(m) { revealTabs.add(m.tabId); tabChanged(m.tabId); return {}; },
+  async revealHidden(m) {
+    // Show everything again: junk-filtered cards and the ones the user hid.
+    revealTabs.add(m.tabId);
+    hiddenMap.delete(m.tabId);
+    session.remove(`hidden:${m.tabId}`);
+    tabChanged(m.tabId);
+    return {};
+  },
   async forceDetect(m) { await forceDetect(m.tabId); return {}; },
   async clearList(m) { clearTab(m.tabId); return {}; },
   async openFolder() { chrome.downloads.showDefaultFolder(); return {}; },

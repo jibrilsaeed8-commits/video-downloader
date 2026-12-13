@@ -142,14 +142,16 @@ test('failed probe is junk; unprobed hls is not', () => {
   assert.equal(r.sources[0].probing, true);
 });
 
-test('user-hidden sources are excluded and counted; reveal shows all', () => {
+test('user-hidden sources are excluded and counted; reveal shows junk, never user-hidden ones', () => {
   const caps = [cap({ url: 'https://v.test/a.mp4', contentLength: 9e6 }), cap({ url: 'https://v.test/b.mp4', contentLength: 9e6 })];
   const all = buildSources(caps, ctx());
   const hid = new Set([all.sources[0].id]);
   const r = buildSources(caps, ctx({ hidden: hid }));
   assert.equal(r.sources.length, 1);
   assert.equal(r.hiddenCount, 1);
-  assert.equal(buildSources(caps, ctx({ hidden: hid, reveal: true })).sources.length, 2);
+  const revealed = buildSources(caps, ctx({ hidden: hid, reveal: true }));
+  assert.equal(revealed.sources.length, 1, 'a card hidden after "N hidden" was clicked must still go away');
+  assert.equal(revealed.hiddenCount, 1);
 });
 
 test('source ids are stable across calls', () => {
