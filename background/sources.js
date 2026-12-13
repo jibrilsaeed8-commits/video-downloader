@@ -15,7 +15,8 @@ const MAIN_MATCH_SECONDS = 2;
 const LOCK_HINTS = {
   ciphered: 'YouTube encrypts these streams. Command-line tools such as yt-dlp can still download them.',
   'encrypted-hls': 'This stream is encrypted and this extension can\'t decrypt it.',
-  live: 'Live streams aren\'t supported yet.',
+  'live-dash': 'Live DASH streams aren\'t supported yet.',
+  'live-audio': 'Live audio-only streams aren\'t supported yet.',
   drm: 'This stream is protected (DRM) and can\'t be downloaded.',
 };
 
@@ -415,10 +416,22 @@ function mp3Options(source) {
   })));
 }
 
+/**
+ * A live stream is recorded, not downloaded: keep only its HLS video
+ * qualities (a YouTube live card's file formats aren't complete files), mark
+ * them live, and drop the duration, which is only the playlist window.
+ */
+function makeLive(s) {
+  s.duration = null;
+  if (s.locked) return;
+  s.options = s.options.filter((o) => o.hlsVariantUrl && o.group !== 'audio').map((o) => ({ ...o, live: true }));
+  if (!s.options.length) s.locked = lockOf('live-audio');
+}
+
 function finish(source, settings) {
   if (!source.locked) {
     source.options = collapseSameQuality(source.options);
-    const mp3 = mp3Options(source);
+    const mp3 = source.live ? [] : mp3Options(source); // a live stream is recorded as video only
     // A dubbed track is offered as its MP3 only: drop the M4A row it was made from.
     const replaced = new Set(mp3.map((o) => o.mp3Of).filter(Boolean));
     source.options = source.options.filter((o) => !replaced.has(o.id)).concat(mp3.map(({ mp3Of, ...o }) => o));
@@ -493,7 +506,7 @@ export function buildSources(captures, ctx) {
         site: hostOf(c.pageUrl || ''), favicon: ctx.favicon || null,
         options: [], defaultOption: null, locked: null, noSound: false,
         probing: false, probeFailed: false,
-        foundAt: c.foundAt || 0, urls: [], _ciphered: 0, _live: false, _hint: true,
+        foundAt: c.foundAt || 0, urls: [], live: false, _ciphered: 0, _hint: true,
       });
     }
     const s = groups.get(key);
@@ -529,8 +542,8 @@ export function buildSources(captures, ctx) {
       if (c.kind === 'hls') {
         const info = hlsInfo[c.url];
         if (!info || !info.ok) continue;
-        if (info.live) { s._live = true; continue; }
         if (info.encrypted) continue;
+        if (info.live) s.live = true;
         s.options.push(...hlsOptions(info).map((o) => ({ ...o, id: hash('o:fmt-hls:' + (o.hlsVariantUrl || '')) })));
         continue;
       }
@@ -549,7 +562,7 @@ export function buildSources(captures, ctx) {
       if (!info.ok || info.segments === 0) { s.probeFailed = true; continue; }
       if (typeof info.duration === 'number') s.duration = info.duration;
       if (info.encrypted) { s.locked = lockOf('encrypted-hls'); continue; }
-      if (info.live) { s.locked = lockOf('live'); continue; }
+      if (info.live) s.live = true;
       if (info.kind === 'master') s.options = hlsOptions(info);
       else {
         s.options = [{
@@ -567,7 +580,7 @@ export function buildSources(captures, ctx) {
       if (!info.ok || info.kind !== 'dash') { s.probeFailed = true; continue; }
       if (typeof info.duration === 'number') s.duration = info.duration;
       if (info.encrypted) { s.locked = lockOf('drm'); continue; }
-      if (info.live) { s.locked = lockOf('live'); continue; }
+      if (info.live) { s.locked = lockOf('live-dash'); continue; }
       s.options = dashOptions(c.url, info, ctx.language);
       if (!s.options.length) s.probeFailed = true; // no quality this extension can save
       continue;
@@ -582,6 +595,7 @@ export function buildSources(captures, ctx) {
     else if (!prev.sizeBytes && o.sizeBytes) s.options[0] = { ...o, id: prev.id };
   }
 
+  for (const s of groups.values()) if (s.live) makeLive(s);
   mergeSameVideoHls(groups);
 
   const all = [];
@@ -589,13 +603,12 @@ export function buildSources(captures, ctx) {
   for (const s of groups.values()) {
     if (s.kind === 'fmt' && s.options.length === 0) {
       if (s._ciphered) s.locked = lockOf('ciphered');
-      else if (s._live) s.locked = lockOf('live');
       else continue; // nothing usable and nothing to explain
     }
     if (!s.title) s.title = pageTitle || 'Video';
     if (ctx.renames && ctx.renames[s.id]) s.customName = ctx.renames[s.id];
     finish(s, settings);
-    delete s._ciphered; delete s._live; delete s._hint; delete s.key;
+    delete s._ciphered; delete s._hint; delete s.key;
 
     // "N hidden" (reveal) shows the junk-filtered cards and clears the user's
     // hidden list; a card hidden after that hides again.
