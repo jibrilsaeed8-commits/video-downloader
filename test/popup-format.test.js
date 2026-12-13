@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { humanSize, optionLabel, formatDuration, sizeLabel, progressText } from '../popup/format.js';
+import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction } from '../popup/format.js';
 
 test('humanSize', () => {
   assert.equal(humanSize(1536), '1.5 KB');
@@ -65,4 +65,10 @@ test('progressText: MP3 conversion shows its percentage', async () => {
   assert.equal(progressFraction(job), 0.456);
   assert.equal(progressText({ ...job, progress: {} }), 'Converting to MP3…');
   assert.equal(progressText({ state: 'muxing', kind: 'hls', option: {}, progress: {} }), 'Muxing…');
+});
+
+test('DASH jobs count pieces like HLS (not bytes of a piece count)', () => {
+  const job = { state: 'running', kind: 'dash', progress: { done: 160, total: 320, bytes: 301 * 1024 * 1024 } };
+  assert.equal(progressText(job), '160/320 segments · 301 MB');
+  assert.equal(progressFraction(job), 0.5);
 });

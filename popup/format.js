@@ -50,6 +50,9 @@ export function sizeLabel(o) {
   return (o.sizeIsEstimate ? '≈ ' : '') + humanSize(o.sizeBytes);
 }
 
+/** HLS and DASH jobs report pieces done / pieces total; other jobs report bytes. */
+const countsPieces = (job) => job.kind === 'hls' || job.kind === 'dash';
+
 /** Text under a card's progress bar. */
 export function progressText(job) {
   const p = job.progress || {};
@@ -62,7 +65,7 @@ export function progressText(job) {
     }
     case 'saving': return 'Saving…';
     case 'running':
-      if (job.kind === 'hls') {
+      if (countsPieces(job)) {
         return p.total ? p.done + '/' + p.total + ' segments' + (p.bytes ? ' · ' + humanSize(p.bytes) : '') : 'Starting…';
       }
       if (!p.bytes) return 'Starting…';
@@ -77,7 +80,7 @@ export function progressFraction(job) {
   if (job.state === 'muxing' && typeof p.ratio === 'number' && p.ratio > 0 && p.ratio <= 1) return p.ratio;
   if (job.state === 'muxing' || job.state === 'saving') return 1;
   if (job.state !== 'running' || !p.total) return null;
-  return job.kind === 'hls' ? p.done / p.total : p.bytes / p.total;
+  return countsPieces(job) ? p.done / p.total : p.bytes / p.total;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
