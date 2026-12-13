@@ -39,6 +39,18 @@ export function partFilename(filename, n, only) {
   return m[1] + ' (part ' + n + ')' + (m[2] || '');
 }
 
+/**
+ * Hosts whose files only downloaded through the offscreen fetch (session
+ * storage). A browser download can't send the site's Referer (session rules
+ * don't reach chrome.downloads), so their next file skips that doomed try.
+ */
+const OFFSCREEN_HOSTS_KEY = 'offscreenHosts';
+const OFFSCREEN_HOSTS_CAP = 50;
+
+function hostOf(url) {
+  try { return new URL(url).host; } catch { return null; }
+}
+
 const LOST_RECORDING = 'Recording stopped unexpectedly — parts already saved are kept';
 
 /** Jobs that need ffmpeg, which runs one job at a time. */
@@ -113,7 +125,11 @@ export function createQueue(deps) {
     job.progress = { done: 0, total: 0, bytes: 0 };
     try {
       await save(job);
-      if (job.kind === 'direct') {
+      if (job.kind === 'direct' && await offscreenHost(job.option.url)) {
+        job.viaOffscreen = true;
+        await save(job);
+        await deps.offscreen.fetchFile(job);
+      } else if (job.kind === 'direct') {
         job.downloadId = await deps.downloads.download({
           url: job.option.url, filename: job.filename, saveAs: Boolean(job.saveAs),
         });
@@ -207,6 +223,9 @@ export function createQueue(deps) {
     job.state = state;
     job.error = error;
     await deps.storage.remove(JOB_PREFIX + job.id);
+    if (state === 'done' && job.kind === 'direct' && job.viaOffscreen) {
+      await rememberOffscreenHost(job.option.url).catch(() => {});
+    }
     onChange(job);
 
     const settings = await deps.getSettings();
@@ -227,6 +246,24 @@ export function createQueue(deps) {
 
   async function findByDownloadId(downloadId) {
     return (await allJobs()).find((j) => j.downloadId === downloadId && HAS_DOWNLOAD.has(j.state)) || null;
+  }
+
+  async function offscreenHosts() {
+    const got = await deps.storage.get(OFFSCREEN_HOSTS_KEY);
+    return Array.isArray(got[OFFSCREEN_HOSTS_KEY]) ? got[OFFSCREEN_HOSTS_KEY] : [];
+  }
+
+  async function offscreenHost(url) {
+    const host = hostOf(url);
+    return Boolean(host) && Boolean(deps.offscreen.fetchFile) && (await offscreenHosts()).includes(host);
+  }
+
+  async function rememberOffscreenHost(url) {
+    const host = hostOf(url);
+    if (!host) return;
+    const hosts = (await offscreenHosts()).filter((h) => h !== host);
+    hosts.push(host);
+    await deps.storage.set({ [OFFSCREEN_HOSTS_KEY]: hosts.slice(-OFFSCREEN_HOSTS_CAP) });
   }
 
   /** Retry a refused direct download by fetching it in the offscreen document. */

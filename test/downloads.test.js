@@ -326,6 +326,33 @@ test('offscreen fallback happens once, and only for server errors', async () => 
   assert.equal((await q.getHistory())[0].error, 'HTTP 403');
 });
 
+test('a host that only worked through the offscreen fetch goes there first next time', async () => {
+  const { q, calls } = setup();
+  const one = await q.enqueue(direct(1));
+  await q.handleDownloadChanged({ id: 100, state: { current: 'interrupted' }, error: { current: 'SERVER_FAILED' } });
+  await q.handleHlsFinished({ requestId: one.id, ok: true, blobUrl: 'blob:1', sizeBytes: 10 });
+  await q.handleDownloadChanged({ id: 101, state: { current: 'complete' } });
+  assert.equal(calls.download.length, 2); // the refused try, then the blob
+
+  const two = await q.enqueue(direct(2)); // same host: no doomed browser download
+  assert.equal(calls.download.length, 2);
+  assert.deepEqual(calls.offFetch, [one.id, two.id]);
+  const [j] = await q.listActive();
+  assert.equal(j.viaOffscreen, true);
+
+  await q.enqueue({ ...direct(3), option: { id: 'o3', url: 'https://other.test/3.mp4' } });
+  assert.equal(calls.download.at(-1).url, 'https://other.test/3.mp4'); // other hosts as before
+});
+
+test('a fallback that also fails does not mark the host', async () => {
+  const { q, calls } = setup();
+  const one = await q.enqueue(direct(1));
+  await q.handleDownloadChanged({ id: 100, state: { current: 'interrupted' }, error: { current: 'SERVER_FAILED' } });
+  await q.handleHlsFinished({ requestId: one.id, ok: false, error: 'HTTP 403' });
+  await q.enqueue(direct(2));
+  assert.equal(calls.download.at(-1).url, 'https://x.test/2.mp4');
+});
+
 test('cancelling an offscreen-fetched direct job cancels it in offscreen', async () => {
   const { q, calls } = setup();
   const job = await q.enqueue(direct(1));
