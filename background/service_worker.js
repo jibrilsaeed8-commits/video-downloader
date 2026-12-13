@@ -16,6 +16,8 @@ import {
   isSegmentUrl,
   isExtractorOwned,
   ignoredCapture,
+  tabDashPieces,
+  isDashPieceCapture,
   dedupKey,
   resolveKind,
   mergeCapture,
@@ -178,6 +180,8 @@ const referers = createRefererRules(chrome.declarativeNetRequest);
 function addCapture(tabId, entry) {
   if (!captureMap.has(tabId)) captureMap.set(tabId, []);
   const entries = captureMap.get(tabId);
+  // A piece of a DASH stream on this page (e.g. seg_12.m4v): the DASH card covers it.
+  if (isDashPieceCapture(entry, tabDashPieces(entries, (u) => hlsInfo.get(u)))) return;
 
   // Dedup by normalised URL; a re-sent capture fills in late fields
   // (duration, thumbnail…) and may upgrade its kind.
@@ -198,10 +202,27 @@ function addCapture(tabId, entry) {
   const refererReady = referers.ensure(entry.url, stored.pageUrl);
   if (stored.kind === 'hls') refererReady.then(() => probe(entry.url, tabId));
   else if (stored.kind === 'dash' && !stored.extractor) {
+    dropDashPieces(tabId); // pieces seen before this manifest, if it was probed already
     refererReady.then(() => probe(entry.url, tabId, false, 'dash', stored.pageUrl));
   }
   else if (stored.kind === 'progressive' && !stored.extractor && !stored.contentType && !stored.notMedia) {
     refererReady.then(() => checkFileCapture(tabId, stored.url));
+  }
+}
+
+/** Remove captures that turned out to be pieces of a probed DASH stream on the tab. */
+function dropDashPieces(tabId) {
+  const entries = captureMap.get(tabId);
+  if (!entries) return;
+  const list = tabDashPieces(entries, (u) => hlsInfo.get(u));
+  if (!list.length) return;
+  let changed = false;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (isDashPieceCapture(entries[i], list)) { entries.splice(i, 1); changed = true; }
+  }
+  if (changed) {
+    persistCaptures(tabId);
+    tabChanged(tabId);
   }
 }
 
@@ -245,6 +266,7 @@ async function probe(url, tabId, force = false, kind = 'hls', pageUrl = null) {
     }
     hlsInfo.set(url, info);
     session.set({ [`hls:${url}`]: info });
+    if (kind === 'dash' && info.ok) dropDashPieces(tabId);
   } finally {
     probing.delete(url);
   }

@@ -383,6 +383,19 @@ function streams(file) {
       await popup.close();
       await d.page.close();
     });
+    await check('13. DASH pieces named like files (.m4v) get no FILE cards', async () => {
+      const d = await openPage('dashm4v.html');
+      const popup = await openPopup(d.tabId);
+      await popup.waitForSelector('.card:has(.badge.dash) .split .main', { timeout: 15000 });
+      await new Promise((ok) => setTimeout(ok, 1000));
+      const stored = await sw.evaluate(async (t) => (await chrome.storage.session.get('captures:' + t))['captures:' + t] || [], d.tabId);
+      const pieces = stored.filter((e) => /\.m4v$/.test(e.url)).map((e) => e.url.split('/').pop());
+      expect(pieces.length === 0, 'pieces kept as captures: ' + pieces.join(', '));
+      const cards = (await popup.$$('.card')).length;
+      expect(cards === 1, 'expected only the DASH card, got ' + cards);
+      await popup.close();
+      await d.page.close();
+    });
   } finally {
     await ctx.close();
     server.close();

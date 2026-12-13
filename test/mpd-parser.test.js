@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseXml, isoDuration, parseMpd, mpdSegments, splitRanges } from '../offscreen/mpd-parser.js';
+import { parseXml, isoDuration, parseMpd, mpdSegments, splitRanges, dashPieces, matchesDashPiece } from '../offscreen/mpd-parser.js';
 
 const MPD_URL = 'https://site.test/m/a.mpd?tok=1';
 
@@ -200,4 +200,58 @@ test('SegmentTemplate @endNumber caps the piece count', () => {
     <Representation id="v" bandwidth="1"/>
   </AdaptationSet>`);
   assert.deepEqual(mpdSegments(text, MPD_URL, '0/0/0').segments.map((s) => s.url.split('/').pop()), ['1.m4s', '2.m4s', '3.m4s']);
+});
+
+const PIECES_MPD = `<MPD type="static" mediaPresentationDuration="PT40S">
+  <Period id="ad" duration="PT10S"><AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="ad/$Number$.mp4" duration="2"/>
+    <Representation id="ad1" bandwidth="500000" width="640" height="360"/></AdaptationSet></Period>
+  <Period id="main" duration="PT30S">
+    <AdaptationSet mimeType="video/mp4" codecs="avc1.64001f">
+      <SegmentTemplate media="v/$RepresentationID$/seg_$Number%05d$.m4v?tok=9" initialization="v/$RepresentationID$/init.m4v" duration="2"/>
+      <Representation id="v720" bandwidth="2500000" width="1280" height="720"/></AdaptationSet>
+    <AdaptationSet mimeType="video/mp4" codecs="avc1.4d401e">
+      <Representation id="list" bandwidth="900000" width="640" height="360">
+        <SegmentList duration="2"><Initialization sourceURL="l/init.mp4"/><SegmentURL media="l/a.mp4"/><SegmentURL media="l/b.mp4"/></SegmentList>
+      </Representation></AdaptationSet>
+    <AdaptationSet mimeType="audio/mp4" codecs="mp4a.40.2">
+      <Representation id="a1" bandwidth="128000"><BaseURL>https://audio.test/x/track.mp4</BaseURL><SegmentBase indexRange="0-99"/></Representation>
+    </AdaptationSet>
+  </Period></MPD>`;
+
+test('dashPieces: every piece address of every period matches; other files do not', () => {
+  const pieces = dashPieces(PIECES_MPD, MPD_URL);
+  const yes = [
+    'https://site.test/m/v/v720/seg_00012.m4v?tok=other',
+    'https://site.test/m/v/v720/seg_123456.m4v',
+    'https://site.test/m/v/v720/init.m4v',
+    'https://site.test/m/l/a.mp4',
+    'https://site.test/m/l/init.mp4',
+    'https://audio.test/x/track.mp4#t=3',
+    'https://site.test/m/ad/4.mp4',
+  ];
+  for (const u of yes) assert.equal(matchesDashPiece(u, pieces), true, u);
+  const no = [
+    'https://site.test/m/v/v720/seg_abc.m4v',
+    'https://site.test/m/v/other/seg_00012.m4v',
+    'https://site.test/m/l/c.mp4',
+    'https://other.test/m/l/a.mp4',
+    'https://site.test/m/movie.mp4',
+  ];
+  for (const u of no) assert.equal(matchesDashPiece(u, pieces), false, u);
+});
+
+test('dashPieces: plain data (survives storage), and a broken manifest gives none', () => {
+  const pieces = dashPieces(PIECES_MPD, MPD_URL);
+  assert.deepEqual(JSON.parse(JSON.stringify(pieces)), pieces);
+  assert.deepEqual(dashPieces('<html/>', MPD_URL), { exact: [], patterns: [] });
+  assert.equal(matchesDashPiece('https://site.test/m/l/a.mp4', null), false);
+});
+
+test('dashPieces: a long SegmentList keeps at most 5000 exact addresses', () => {
+  const urls = Array.from({ length: 6000 }, (_, i) => `<SegmentURL media="p${i}.mp4"/>`).join('');
+  const big = `<MPD type="static" mediaPresentationDuration="PT9999S"><Period><AdaptationSet mimeType="video/mp4">
+    <Representation id="r" bandwidth="1" width="2" height="2"><SegmentList duration="1">${urls}</SegmentList></Representation>
+  </AdaptationSet></Period></MPD>`;
+  assert.equal(dashPieces(big, MPD_URL).exact.length, 5000);
 });

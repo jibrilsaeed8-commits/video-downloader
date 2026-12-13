@@ -4,6 +4,7 @@
  */
 
 import { isNonMediaType } from './file-check.js';
+import { matchesDashPiece } from '../offscreen/mpd-parser.js';
 
 const PROGRESSIVE_CT = /^(video\/mp4|video\/webm|video\/quicktime|video\/x-matroska)/i;
 const HLS_CT = /^(application\/vnd\.apple\.mpegurl|application\/x-mpegurl|audio\/mpegurl)/i;
@@ -76,6 +77,32 @@ export function isExtractorOwned(url) {
  */
 export function ignoredCapture(entry) {
   return !entry.extractor && isExtractorOwned(entry.url);
+}
+
+/**
+ * The piece lists of a tab's probed DASH manifests.
+ * @param {Array<{url: string, kind: string}>} entries  the tab's captures
+ * @param {(url: string) => object|undefined} infoOf  probe result by manifest URL
+ * @returns {object[]}  `pieces` of each ok DashInfo
+ */
+export function tabDashPieces(entries, infoOf) {
+  return entries
+    .filter((e) => e.kind === 'dash')
+    .map((e) => infoOf(e.url))
+    .filter((info) => info && info.ok && info.pieces)
+    .map((info) => info.pieces);
+}
+
+/**
+ * True for a file capture that is really a piece of a DASH stream on the page
+ * (e.g. `seg_12.m4v`): the DASH card covers it, so it gets no FILE card.
+ * Extractor captures are never pieces.
+ * @param {{url: string, kind: string, extractor?: boolean}} entry
+ * @param {object[]} piecesList  from tabDashPieces
+ */
+export function isDashPieceCapture(entry, piecesList) {
+  return entry.kind === 'progressive' && !entry.extractor
+    && piecesList.some((pieces) => matchesDashPiece(entry.url, pieces));
 }
 
 /**

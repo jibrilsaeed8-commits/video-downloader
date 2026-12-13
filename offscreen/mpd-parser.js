@@ -465,6 +465,95 @@ export function mpdSegments(text, mpdUrl, key) {
   return { segments, wholeFile };
 }
 
+// =============================================================================
+// Piece addresses (so the sniffer can tell a DASH piece from a whole video file)
+// =============================================================================
+
+const PIECE_NUM = 'VDLPIECENUM7';
+const MAX_EXACT_PIECES = 5000;
+
+/** `origin + path` of a URL: pieces are matched without query or fragment. */
+function pieceKey(url) {
+  try {
+    const u = new URL(url);
+    return u.origin + u.pathname;
+  } catch { return null; }
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A template as an anchored pattern: `$Number$` / `$Time$` become digit runs. */
+function templatePattern(tpl, x) {
+  const filled = fillTemplate(tpl, {
+    RepresentationID: x.rep.attrs.id || '', Bandwidth: x.rep.attrs.bandwidth || '',
+    Number: PIECE_NUM, Time: PIECE_NUM,
+  });
+  const key = pieceKey(resolve(filled, x.base));
+  return key ? '^' + escapeRe(key).split(PIECE_NUM).join('\\d+') + '$' : null;
+}
+
+/**
+ * The addresses a player fetches for this manifest, over every period and
+ * quality: templates as patterns, lists and whole files as exact addresses
+ * (at most 5000). Plain data, so it can be stored with the probe.
+ * @param {string} text  the .mpd document
+ * @param {string} mpdUrl
+ * @returns {{exact: string[], patterns: string[]}}  never throws
+ */
+export function dashPieces(text, mpdUrl) {
+  const exact = new Set();
+  const patterns = new Set();
+  const addExact = (url) => {
+    const k = url && pieceKey(url);
+    if (k && exact.size < MAX_EXACT_PIECES) exact.add(k);
+  };
+  try {
+    const mpd = mpdRoot(text);
+    const mpdBase = baseOf(mpd, mpdUrl);
+    for (const period of kids(mpd, 'Period')) {
+      const m = { period, periodBase: baseOf(period, mpdBase) };
+      for (const x of representations(m)) {
+        const template = segmentNodes(m, x, 'SegmentTemplate');
+        const list = segmentNodes(m, x, 'SegmentList');
+        if (template.length) {
+          for (const k of ['media', 'initialization']) {
+            const tpl = inherited(template, k);
+            const pattern = tpl && templatePattern(tpl, x);
+            if (pattern) patterns.add(pattern);
+          }
+        } else if (list.length) {
+          for (const seg of listSegments(x, list)) addExact(seg.url);
+        } else {
+          addExact(x.base);
+        }
+      }
+    }
+  } catch { /* not a manifest: no pieces */ }
+  return { exact: [...exact], patterns: [...patterns] };
+}
+
+const compiledPieces = new WeakMap();
+
+/**
+ * True if `url` is one of the manifest's pieces (query and fragment ignored).
+ * @param {string} url
+ * @param {{exact: string[], patterns: string[]}|null|undefined} pieces  from dashPieces
+ */
+export function matchesDashPiece(url, pieces) {
+  if (!pieces) return false;
+  const key = pieceKey(url);
+  if (!key) return false;
+  let c = compiledPieces.get(pieces);
+  if (!c) {
+    c = {
+      exact: new Set(pieces.exact || []),
+      res: (pieces.patterns || []).map((p) => { try { return new RegExp(p); } catch { return null; } }).filter(Boolean),
+    };
+    compiledPieces.set(pieces, c);
+  }
+  return c.exact.has(key) || c.res.some((re) => re.test(key));
+}
+
 /** Byte ranges covering `[0, size)`, `chunk` bytes each (the last may be shorter). */
 export function splitRanges(url, size, chunk = 4 * 1024 * 1024) {
   const out = [];

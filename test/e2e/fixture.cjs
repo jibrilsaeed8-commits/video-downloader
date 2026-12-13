@@ -26,7 +26,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v5');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v6');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -92,12 +92,24 @@ fetch('m720.m3u8').then(r=>r.text()).finally(()=>{document.title='E2E MultiQ loa
     '-f', 'dash', '-seg_duration', '2', '-use_template', '1', '-use_timeline', '1',
     '-adaptation_sets', 'id=0,streams=v id=1,streams=a', 'stream.mpd']);
   fs.writeFileSync(path.join(DIR, 'dash.html'), page('E2E Dash', 'stream.mpd'));
+  // The same stream with pieces named like whole files (.m4v), as some sites do.
+  for (const f of fs.readdirSync(DIR).filter((n) => n.endsWith('.m4s'))) {
+    fs.copyFileSync(path.join(DIR, f), path.join(DIR, f.replace(/\.m4s$/, '.m4v')));
+  }
+  fs.writeFileSync(path.join(DIR, 'm4v.mpd'), fs.readFileSync(path.join(DIR, 'stream.mpd'), 'utf8').replace(/\.m4s/g, '.m4v'));
+  fs.writeFileSync(path.join(DIR, 'dashm4v.html'), `<!doctype html><title>E2E DashM4v</title><p>E2E DashM4v</p>
+<script>const get = (u) => fetch(u).then((r) => r.arrayBuffer());
+get('chunk-stream0-00001.m4v')
+  .then(() => get('m4v.mpd'))
+  .then(() => new Promise((ok) => setTimeout(ok, 1500)))
+  .then(() => Promise.all(['init-stream0.m4v', 'chunk-stream0-00002.m4v', 'chunk-stream1-00002.m4v'].map(get)))
+  .finally(() => { document.title = 'E2E DashM4v loaded'; });</script>`);
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 
 const TYPES = {
   '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4',
-  '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment',
+  '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment', '.m4v': 'video/mp4',
 };
 
 function serve() {

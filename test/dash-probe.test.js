@@ -27,6 +27,13 @@ test('probeDash: a manifest gives its qualities, length and hosts', async () => 
   assert.equal(info.encrypted, false);
 });
 
+test('probeDash: the info carries the piece addresses, so pieces get no FILE cards', async () => {
+  const { matchesDashPiece } = await import('../offscreen/mpd-parser.js');
+  const info = await probeDash(URL_, fake(MPD));
+  assert.equal(matchesDashPiece('https://site.test/v/12.m4s', info.pieces), true);
+  assert.equal(matchesDashPiece('https://site.test/v/other.mp4', info.pieces), false);
+});
+
 test('probeDash: JSON, HTML, HTTP errors and network errors are {ok:false}', async () => {
   assert.deepEqual(await probeDash(URL_, fake('{"cdns":{}}')), { ok: false });
   assert.deepEqual(await probeDash(URL_, fake('<html><body>nope</body></html>')), { ok: false });
