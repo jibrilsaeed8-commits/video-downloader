@@ -5,15 +5,16 @@
  */
 
 import { h } from './popover.js';
-import { patchProgress } from './card.js';
+import { patchProgress, jobButton } from './card.js';
 
 /**
  * @param {HTMLElement} container
  * @param {object[]} jobs                    active jobs (all tabs)
  * @param {(job: object) => boolean} hasCard  true when the job shows on a card here
  * @param {(jobId: string) => void} onCancel
+ * @param {(jobId: string) => void} [onStop]  stop a recording
  */
-export function renderStrip(container, jobs, hasCard, onCancel) {
+export function renderStrip(container, jobs, hasCard, onCancel, onStop) {
   const orphans = jobs.filter((j) => !hasCard(j));
   container.hidden = orphans.length === 0;
   if (!container.querySelector('h3')) container.prepend(h('h3', { text: 'Downloads' }));
@@ -23,7 +24,7 @@ export function renderStrip(container, jobs, hasCard, onCancel) {
   }
   for (const job of orphans) {
     const meta = job.meta || {};
-    const sig = job.state;
+    const sig = job.state + (job.stopping ? ':stopping' : '');
     let row = container.querySelector(`.strip-row[data-job="${CSS.escape(job.id)}"]`);
     if (row && row.dataset.sig !== sig) { row.remove(); row = null; }
     if (!row) {
@@ -35,9 +36,9 @@ export function renderStrip(container, jobs, hasCard, onCancel) {
         mini,
         h('div', { class: 'grow' },
           h('span', { class: 'name', title: meta.name || job.filename, text: meta.name || job.filename }),
-          h('div', { class: 'bar' }, h('i')),
+          job.kind === 'live' ? null : h('div', { class: 'bar' }, h('i')),
           h('span', { class: 'sub prog-text' })),
-        job.state === 'saving' ? null : h('button', { class: 'btn', text: 'Cancel', onclick: () => onCancel(job.id) }));
+        jobButton(job, onCancel, onStop || onCancel));
       container.appendChild(row);
     }
     patchProgress(row, job, meta.site ? ' · ' + meta.site : '');

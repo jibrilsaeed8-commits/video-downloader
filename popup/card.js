@@ -41,8 +41,11 @@ function thumbEl(source, a) {
     ico.addEventListener('error', () => ico.remove());
     wrap.appendChild(ico);
   }
-  const dur = formatDuration(source.duration);
-  if (dur) wrap.appendChild(h('span', { class: 'dur', text: dur }));
+  if (source.live) wrap.appendChild(h('span', { class: 'dur live', text: 'LIVE' }));
+  else {
+    const dur = formatDuration(source.duration);
+    if (dur) wrap.appendChild(h('span', { class: 'dur', text: dur }));
+  }
   return wrap;
 }
 
@@ -122,10 +125,10 @@ export function renderCard(source, view, ctx) {
       h('button', { class: 'link-btn', text: view.whyOpen ? 'Hide' : 'Why?', onclick: () => a.toggleWhy(source.id) })));
     if (view.whyOpen) body.appendChild(h('div', { class: 'why', text: source.locked.hint }));
   } else if (job) {
-    body.appendChild(h('div', { class: 'bar' }, h('i')));
+    if (job.kind !== 'live') body.appendChild(h('div', { class: 'bar' }, h('i')));
     body.appendChild(h('div', { class: 'state-line' },
-      h('span', { class: 'grow prog-text' }),
-      job.state === 'saving' ? null : h('button', { class: 'btn', text: 'Cancel', onclick: () => a.cancel(job.id) })));
+      h('span', { class: 'grow prog-text' + (job.kind === 'live' ? ' rec' : '') }),
+      jobButton(job, a.cancel, a.stop)));
     patchProgress(body, job);
   } else if (view.confirming && option) {
     body.appendChild(h('div', { class: 'state-line' },
@@ -152,7 +155,12 @@ export function renderCard(source, view, ctx) {
     sel.addEventListener('click', () => openListbox(sel, source.options, option && option.id, (id) => a.select(source.id, id)));
 
     const more = h('button', { class: 'more', title: 'More', 'aria-label': 'More download options', 'aria-haspopup': 'menu', text: '▾' });
-    more.addEventListener('click', () => openMenu(more, [
+    more.addEventListener('click', () => openMenu(more, source.live ? [
+      { label: 'Record', onClick: () => a.download(source, option.id, 'av', false) },
+      'sep',
+      { label: 'Copy URL', onClick: () => a.copy(option.hlsVariantUrl) },
+      { label: view.detailsOpen ? 'Hide details' : 'Details', hint: 'format, source', onClick: () => a.toggleDetails(source.id) },
+    ] : [
       { label: 'Download', onClick: () => a.download(source, option.id, 'av', false) },
       { label: 'Download as…', hint: 'pick folder', onClick: () => a.download(source, option.id, 'av', true) },
       {
@@ -171,7 +179,7 @@ export function renderCard(source, view, ctx) {
       sel,
       h('div', { class: 'split' },
         h('button', {
-          class: 'main', title: optionShort(option), text: '⤓ Get',
+          class: 'main' + (source.live ? ' rec' : ''), title: optionShort(option), text: source.live ? '● Record' : '⤓ Get',
           onclick: () => a.download(source, option.id, 'av', false),
         }),
         more)));
@@ -201,5 +209,12 @@ export function patchProgress(root, job, suffix = '') {
 
 /** True when starting this option should ask first (very large HLS). */
 export function needsConfirm(source, option) {
-  return source.kind === 'hls' && option && (option.bitrateKbps || 0) > LARGE_KBPS;
+  return source.kind === 'hls' && !source.live && option && (option.bitrateKbps || 0) > LARGE_KBPS;
+}
+
+/** Cancel for a download, Stop for a recording, nothing while saving. */
+export function jobButton(job, onCancel, onStop) {
+  if (job.state === 'saving' || job.stopping) return null;
+  if (job.kind === 'live') return h('button', { class: 'btn', text: 'Stop', onclick: () => onStop(job.id) });
+  return h('button', { class: 'btn', text: 'Cancel', onclick: () => onCancel(job.id) });
 }

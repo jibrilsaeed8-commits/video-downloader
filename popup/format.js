@@ -57,10 +57,21 @@ export function sizeLabel(o) {
 /** HLS and DASH jobs report pieces done / pieces total; other jobs report bytes. */
 const countsPieces = (job) => job.kind === 'hls' || job.kind === 'dash';
 
+/** "● Recording 12:34 · 210 MB · part 2" */
+function recordingText(job) {
+  if (job.stopping) return 'Saving…';
+  const p = job.progress || {};
+  let t = '● Recording ' + formatDuration(p.seconds || 0);
+  if (p.bytes) t += ' · ' + humanSize(p.bytes);
+  if (p.part > 1) t += ' · part ' + p.part;
+  return t;
+}
+
 /** Text under a card's progress bar. */
 export function progressText(job) {
   const p = job.progress || {};
   switch (job.state) {
+    case 'recording': return recordingText(job);
     case 'queued': return 'Waiting…';
     case 'muxing': {
       if (!(job.option && job.option.mp3Kbps)) return 'Muxing…';

@@ -78,3 +78,12 @@ test('optionLabel: an MP3 made from a named (dubbed) audio track shows the bitra
   assert.equal(optionLabel({ group: 'audio', container: 'M4A', name: 'es-US - dubbed-auto' }), 'M4A · es-US - dubbed-auto');
   assert.equal(optionLabel({ group: 'audio', container: 'MP3', mp3Kbps: 320, bitrateKbps: 320 }), 'MP3 · 320 kbps');
 });
+
+test('recording text: time, size, then the part once a part was saved', () => {
+  const job = (p, extra = {}) => ({ kind: 'live', state: 'recording', progress: p, ...extra });
+  assert.equal(progressText(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 1 })), '● Recording 12:34 · 210 MB');
+  assert.equal(progressText(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 2 })), '● Recording 12:34 · 210 MB · part 2');
+  assert.equal(progressText(job({ seconds: 0, bytes: 0, part: 0 })), '● Recording 0:00');
+  assert.equal(progressText(job({ seconds: 5, bytes: 9, part: 1 }, { stopping: true })), 'Saving…');
+  assert.equal(progressFraction(job({ seconds: 754, bytes: 1, part: 1 })), null);
+});

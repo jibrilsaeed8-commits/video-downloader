@@ -26,7 +26,7 @@ export async function mount(container, api) {
     const status = e.ok
       ? [h('span', { class: 'ok', text: '✓ ' }), [humanSize(e.sizeBytes), e.site, relativeTime(e.finishedAt)].filter(Boolean).join(' · ')]
       : [h('span', { class: 'err', text: '✕ ' }), 'failed: ' + (e.error || 'unknown') + ' · ' + relativeTime(e.finishedAt)];
-    const action = e.ok
+    const action = e.ok || e.live
       ? (e.downloadId != null ? h('button', {
         class: 'link-btn', text: 'Show',
         onclick: () => api.send('showFile', { downloadId: e.downloadId }).catch((err) => api.toast(err.message, true)),

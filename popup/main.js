@@ -227,7 +227,7 @@ function render() {
   closeIfDetached();
 
   const visible = new Set(state.sources.map((s) => s.id));
-  renderStrip($('strip'), [...state.jobs.values()], (j) => j.tabId === state.tabId && visible.has(j.sourceId), actions.cancel);
+  renderStrip($('strip'), [...state.jobs.values()], (j) => j.tabId === state.tabId && visible.has(j.sourceId), actions.cancel, actions.stop);
 
   const hl = $('hidden-link');
   hl.hidden = state.hiddenCount === 0;
