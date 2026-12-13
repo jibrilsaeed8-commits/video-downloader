@@ -5,7 +5,7 @@ each needs its own design before it is built.
 
 ## Planned features
 
-None open.
+Next: other browsers, then Linux (below).
 
 - Done on 2026-12-13 (branch `backlog-finish`), the live stream follow-ups:
   - **Live DASH** is recorded. `mpdLiveSegments` places a numbered template by the
@@ -15,6 +15,84 @@ None open.
   - **Audio-only live streams** (radio) record as M4A, and **Record as MP3** records
     any live stream's sound as MP3 parts.
   - **Record from the start of the DVR window**: a setting, off by default.
+
+### Other browsers, then Linux (planned 2026-12-13)
+
+Today the extension targets Chrome only (`minimum_chrome_version` 111) and has
+been tested only on Windows. Order: shared groundwork, then Edge and Opera
+(Chromium, small), then Firefox (large), then Linux. Each step ends with the
+unit suite and the e2e suite green on the browser it adds. Items marked
+*check* are believed true but must be confirmed before the design is written.
+
+**1. Groundwork (all browsers)**
+- A small build script that writes one folder per browser (`dist/chrome`,
+  `dist/edge`, `dist/opera`, `dist/firefox`) from the same source, with that
+  browser's manifest fields, and zips each one for its store. The source stays
+  loadable unpacked in Chrome as it is today.
+- The e2e harness takes the browser to drive from an environment variable
+  (Chrome for Testing by default, or a path to Edge or Opera), instead of only
+  Playwright's own Chromium.
+- One short "supported browsers" table in the README.
+
+**2. Microsoft Edge (Chromium)**
+- Expected to work unchanged: Edge has every API the extension uses, including
+  `offscreen` (*check* the version, then set the minimum).
+- Run the full e2e suite on Edge.
+- *Check* that ffmpeg.wasm still runs with Edge's "enhanced security" mode on,
+  since that mode turns off the JIT for sites.
+- Publish to Edge Add-ons: listing, screenshots, privacy text.
+
+**3. Opera (Chromium)**
+- Expected to work as Chromium, but *check* that Opera exposes
+  `chrome.offscreen` and `declarativeNetRequest` session rules. If it doesn't
+  have `offscreen`, it needs the same fallback as Firefox (below).
+- Run the e2e suite against an Opera binary; also try Opera GX.
+- Publish to Opera add-ons (manual review).
+
+**4. Firefox (the large one)**
+- Background: Firefox MV3 runs an event page (`background.scripts`), not a
+  service worker. The manifest can carry both keys: each browser uses its own
+  and ignores the other (*check* the minimum versions for that).
+- No `offscreen` API. Firefox's event page has a DOM and can start Workers, so
+  the offscreen code (ffmpeg.wasm, segment fetches, blob URLs) can run in the
+  background page itself, or in a hidden extension page. Hide this behind a
+  small "offscreen host" module both builds use. *Check* that a long ffmpeg job
+  or a live recording keeps the event page alive; if not, keep a port open
+  while a job runs.
+- `sender-check.js` assumes the sender is the service worker's URL: allow the
+  event page's URL in the Firefox build.
+- Referer: *check* whether Firefox's `downloads.download` accepts a `Referer`
+  header, and whether DNR `initiatorDomains` matches Firefox's `moz-extension`
+  UUID. If the header works, the Referer limit noted above goes away on
+  Firefox.
+- Namespace: the code calls `chrome.*` with promises. *Check* Firefox's
+  promise support there; otherwise use `browser.*` through one small shim.
+- Manifest: `browser_specific_settings.gecko` (an add-on id and
+  `strict_min_version`, about 128 for MAIN-world content scripts and
+  `storage.session`).
+- Tests: Playwright can't load Firefox extensions, so the Firefox e2e run
+  needs `web-ext` with Selenium/geckodriver, or a smaller manual checklist at
+  first.
+- Store: AMO signing and review. Its review asks for the source of bundled
+  libraries (ffmpeg.wasm), and its policy on site downloaders must be read
+  before submitting.
+
+**5. Linux**
+- The extension has no Windows-only code: download paths use `/`, filenames are
+  sanitised for the strictest system (Windows) and stay valid on Linux. What
+  needs work is testing and setup.
+- Run the unit and e2e suites on Linux (Ubuntu): the e2e harness already looks
+  in `~/.cache/ms-playwright`. It needs `ffmpeg` and `ffprobe` with libx264 and
+  AAC on the PATH, and headless Chromium may need `--no-sandbox` in containers.
+- *Check* Snap and Flatpak browsers (Ubuntu's Chromium and Firefox are Snaps):
+  their sandboxes limit where downloads may be saved, so test the download
+  folder setting and the "Saving recording" path there.
+- Notifications through the desktop's notification service: check they appear
+  and that clicking one opens the file.
+- Add a `.gitattributes` with `* text=auto eol=lf`, so a checkout on Linux and
+  Windows gives the same line endings (git warns about CRLF on Windows today).
+- Optional: a CI job (GitHub Actions on `ubuntu-latest`) that runs both suites,
+  once the repository has a remote.
 
 ## Code review and refactoring (2026-12-13)
 
