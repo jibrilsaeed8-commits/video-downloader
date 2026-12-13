@@ -27,33 +27,34 @@ can drive them; filenames are sanitised; the popup DOM is built without
 innerHTML; the parsers are written for hostile input; blob URLs are revoked on
 every path.
 
-**Fix first (bugs and security):**
-- **CR-01:** any page can make the extension send a GET request with the user's
-  cookies to any URL, intranet included. The route is a forged `vdl-hook`
-  postMessage or a `<video src>`, then `checkFile` with `credentials: 'include'`
-  (`content/content.js:146`, `background/file-check.js:27`). The page can't read
-  the answer, but the request bypasses CORS and Private Network Access. Fix:
-  omit credentials, or only check URLs that look like media, and skip private
-  addresses.
-- **WR-05:** ordinary HLS/DASH downloads and the service-worker probes have no
-  fetch timeout. One stalled request holds the ffmpeg lock and blocks every other
-  stream, MP3 and live-part job.
-- **WR-08:** a SegmentTimeline `@r` or duration-template expansion has no upper
-  limit (`offscreen/mpd-parser.js:393-415`). A hostile `.mpd` can hang the
-  offscreen page during a thumbnail grab.
-- **WR-12:** if the history write fails (storage quota), `finish()` skips the
-  notification and never starts the next queued job (`background/downloads.js:191-218`).
-- **WR-01 / WR-02:** the Referer rule uses `tabIds:[-1]`, and there is one rule
-  per host that any tab can replace mid-download, which risks a 403 partway
-  through.
-- **WR-03 / WR-04:** `addCapture` trusts `message.tabId`, and the offscreen page
-  doesn't check who sent a message.
-- **WR-06 / WR-07:** the fallback fetch for refused direct files, and the HLS/DASH
-  pieces in ffmpeg's memory filesystem, have no size limit.
-- **WR-09:** a live stream whose sequence numbers reset, or whose init segment
-  changes, isn't handled.
-- **WR-10:** "Copy URL" copies `undefined` on DASH options.
-- **WR-11:** a job can stay stuck in `saving` after a service-worker restart.
+**Fixed on 2026-12-13 (branch `review-fixes`), each with a test that failed first:**
+- CR-01: a capture from a public page that points at a local or private address
+  is dropped, and the file check sends no cookies.
+- WR-01 / WR-02: Referer rules match only requests the extension starts, and a
+  host a running download uses keeps its Referer until the download ends.
+- WR-03 / WR-04: a content script can't name another tab, and the offscreen page
+  takes messages only from the service worker.
+- WR-05: a stream request with no data for 30 s is retried, and probes give up
+  after 20 s.
+- WR-06 / WR-07: the fallback download goes to a disk-backed Blob every 64 MB,
+  MP3 sources stop at 1.5 GB, and HLS/DASH downloads estimated above 1.5 GB ask
+  first (DASH too, which closes IN-09).
+- WR-08: a DASH quality listing more than 200,000 pieces is refused. It used to
+  crash the page by running out of memory.
+- WR-09: a live stream that restarts its numbering keeps recording, and a video
+  init change starts a new part.
+- WR-10: Copy URL gives the manifest address on DASH options.
+- WR-11: a save cut off by a service-worker restart is picked up on start-up.
+- WR-12: a failed history write no longer stops the notification or the queue.
+
+**Still open (found while fixing):**
+- **Referer never reaches chrome.downloads.** Session rules don't apply to
+  browser downloads, so a direct file whose CDN needs the Referer always fails
+  there (`SERVER_FAILED`) and is fetched by the offscreen page instead. This was
+  seen in the e2e run. The fallback now uses a disk-backed Blob, but the file
+  still passes through the extension.
+- **Separate live audio whose init changes mid-part** keeps its old init until
+  its pieces are cut. Cutting it needs the audio change lined up with the video.
 
 **Refactor (no behaviour change; the e2e suite must stay 22/22):**
 1. Split `service_worker.js` (804 lines) into capture store, frames, offscreen
