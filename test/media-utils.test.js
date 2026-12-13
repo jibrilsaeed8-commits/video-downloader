@@ -58,7 +58,7 @@ test('ignoredCapture: page-scan googlevideo clips are dropped, extractor ones ke
 
 test('DASH pieces: a file capture matching a probed manifest of the tab is a piece', async () => {
   const { tabDashPieces, isDashPieceCapture } = await import('../background/media-utils.js');
-  const pieces = { exact: ['https://cdn.test/v/init.mp4'], patterns: ['^https://cdn\\.test/v/seg_\\d+\\.m4v$'] };
+  const pieces = { exact: ['https://cdn.test/v/init.mp4'], patterns: [{ path: '^https://cdn\\.test/v/seg_\\d+\\.m4v$', query: [] }] };
   const info = { 'https://cdn.test/v/a.mpd': { ok: true, kind: 'dash', pieces }, 'https://cdn.test/v/b.mpd': { ok: false } };
   const entries = [
     { url: 'https://cdn.test/v/a.mpd', kind: 'dash' },

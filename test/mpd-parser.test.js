@@ -222,8 +222,9 @@ const PIECES_MPD = `<MPD type="static" mediaPresentationDuration="PT40S">
 test('dashPieces: every piece address of every period matches; other files do not', () => {
   const pieces = dashPieces(PIECES_MPD, MPD_URL);
   const yes = [
-    'https://site.test/m/v/v720/seg_00012.m4v?tok=other',
-    'https://site.test/m/v/v720/seg_123456.m4v',
+    'https://site.test/m/v/v720/seg_00012.m4v?tok=9',
+    'https://site.test/m/v/v720/seg_00012.m4v?x=1&tok=9',
+    'https://site.test/m/v/v720/seg_123456.m4v?tok=9',
     'https://site.test/m/v/v720/init.m4v',
     'https://site.test/m/l/a.mp4',
     'https://site.test/m/l/init.mp4',
@@ -233,6 +234,7 @@ test('dashPieces: every piece address of every period matches; other files do no
   for (const u of yes) assert.equal(matchesDashPiece(u, pieces), true, u);
   const no = [
     'https://site.test/m/v/v720/seg_abc.m4v',
+    'https://site.test/m/v/v720/seg_00012.m4v?tok=other',
     'https://site.test/m/v/other/seg_00012.m4v',
     'https://site.test/m/l/c.mp4',
     'https://other.test/m/l/a.mp4',
@@ -254,4 +256,36 @@ test('dashPieces: a long SegmentList keeps at most 5000 exact addresses', () => 
     <Representation id="r" bandwidth="1" width="2" height="2"><SegmentList duration="1">${urls}</SegmentList></Representation>
   </AdaptationSet></Period></MPD>`;
   assert.equal(dashPieces(big, MPD_URL).exact.length, 5000);
+});
+
+const one = (inner) => `<MPD type="static" mediaPresentationDuration="PT30S"><Period><AdaptationSet mimeType="video/mp4">
+  <Representation id="v1" bandwidth="1" width="2" height="2">${inner}</Representation></AdaptationSet></Period></MPD>`;
+
+test('dashPieces: a piece address that keeps its identity in the query only matches that query', () => {
+  const tpl = dashPieces(one('<SegmentTemplate media="get?rep=$RepresentationID$&amp;n=$Number$" duration="2"/>'), 'https://h.test/a/m.mpd');
+  assert.equal(matchesDashPiece('https://h.test/a/get?rep=v1&n=5', tpl), true);
+  assert.equal(matchesDashPiece('https://h.test/a/get?n=12&rep=v1&tok=x', tpl), true);
+  assert.equal(matchesDashPiece('https://h.test/a/get?file=other_movie.mp4', tpl), false);
+  assert.equal(matchesDashPiece('https://h.test/a/get?rep=v2&n=5', tpl), false);
+  const file = dashPieces(one('<BaseURL>/download.php?f=v720.mp4</BaseURL><SegmentBase indexRange="0-9"/>'), 'https://h.test/a/m.mpd');
+  assert.equal(matchesDashPiece('https://h.test/download.php?f=v720.mp4', file), true);
+  assert.equal(matchesDashPiece('https://h.test/download.php?f=trailer.mp4', file), false);
+  assert.equal(matchesDashPiece('https://h.test/download.php', file), false);
+});
+
+test('dashPieces: neighbouring placeholders cannot make matching slow', () => {
+  const pieces = dashPieces(one(`<SegmentTemplate media="${'$Number$'.repeat(16)}.mp4" duration="2"/>`), 'https://h.test/a/m.mpd');
+  const adj = dashPieces(one('<SegmentTemplate media="s$Number$$Time$.mp4" duration="2"/>'), 'https://h.test/a/m.mpd');
+  const t0 = Date.now();
+  matchesDashPiece('https://h.test/a/' + '1'.repeat(40) + 'x.mp4', pieces);
+  matchesDashPiece('https://h.test/a/s' + '1'.repeat(40) + 'x.mp4', adj);
+  assert.ok(Date.now() - t0 < 200, 'took ' + (Date.now() - t0) + ' ms');
+  assert.equal(matchesDashPiece('https://h.test/a/s1234567.mp4', adj), true);
+});
+
+test('dashPieces: at most 500 patterns', () => {
+  const periods = Array.from({ length: 600 }, (_, i) => `<Period duration="PT1S"><BaseURL>p${i}/</BaseURL><AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="$Number$.m4s" duration="1"/><Representation id="r" bandwidth="1" width="2" height="2"/></AdaptationSet></Period>`).join('');
+  const pieces = dashPieces(`<MPD type="static" mediaPresentationDuration="PT600S">${periods}</MPD>`, 'https://h.test/a/m.mpd');
+  assert.equal(pieces.patterns.length, 500);
 });
