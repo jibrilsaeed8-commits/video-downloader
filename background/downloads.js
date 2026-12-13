@@ -12,8 +12,8 @@
 
 export const HISTORY_CAP = 200;
 const JOB_PREFIX = 'job:';
-/** States that occupy a download slot. */
-const BUSY = new Set(['running', 'muxing']);
+/** States in which the offscreen document or the browser is working on a job. */
+const BUSY = new Set(['running', 'muxing', 'recording']);
 /** States in which a browser download (downloadId) is in flight. */
 const HAS_DOWNLOAD = new Set(['running', 'saving']);
 /**
@@ -26,8 +26,20 @@ const SERVER_REFUSED = new Set(['SERVER_FAILED', 'SERVER_FORBIDDEN', 'SERVER_UNA
 
 /** Jobs the offscreen document is fetching: HLS streams, MP3 conversions and refused direct files. */
 export function usesOffscreen(job) {
-  return usesFfmpeg(job) || Boolean(job.viaOffscreen);
+  return usesFfmpeg(job) || job.kind === 'live' || Boolean(job.viaOffscreen);
 }
+
+/** Live recordings start at once and never take a download slot. */
+const takesSlot = (job) => job.kind !== 'live' && BUSY.has(job.state);
+
+/** `T.mp4` for a one-part recording, else `T (part N).mp4`. */
+export function partFilename(filename, n, only) {
+  if (only) return filename;
+  const m = /^(.*?)(\.[^./\\]+)?$/.exec(filename);
+  return m[1] + ' (part ' + n + ')' + (m[2] || '');
+}
+
+const LOST_RECORDING = 'Recording stopped unexpectedly — parts already saved are kept';
 
 /** Jobs that need ffmpeg, which runs one job at a time. */
 function usesFfmpeg(job) {
@@ -88,12 +100,14 @@ export function createQueue(deps) {
    * 'convert': offscreen file fetch + MP3; else chrome.downloads.
    */
   function kindOf(option) {
+    if (option && option.live) return 'live';
     if (option && option.dashUrl) return 'dash';
     if (option && option.hlsVariantUrl) return 'hls';
     return option && option.mp3Kbps ? 'convert' : 'direct';
   }
 
   async function startJob(job) {
+    if (job.kind === 'live') return startRecording(job);
     job.state = 'running';
     job.startedAt = Date.now();
     job.progress = { done: 0, total: 0, bytes: 0 };
@@ -114,12 +128,25 @@ export function createQueue(deps) {
     }
   }
 
+  async function startRecording(job) {
+    job.state = 'recording';
+    job.startedAt = Date.now();
+    job.progress = { seconds: 0, bytes: 0, part: 0 };
+    job.parts = [];
+    try {
+      await save(job);
+      await deps.offscreen.record(job);
+    } catch (err) {
+      await finish(job, 'failed', (err && err.message) || String(err));
+    }
+  }
+
   /** The next queued job that fits a free slot (one ffmpeg job at a time), from fresh storage. */
   async function pickNext() {
     const settings = await deps.getSettings();
     const max = Math.max(1, Math.min(6, settings.maxConcurrent || 3));
     const jobs = await allJobs();
-    if (jobs.filter((j) => BUSY.has(j.state)).length >= max) return null;
+    if (jobs.filter(takesSlot).length >= max) return null;
     const ffmpegBusy = jobs.some((j) => usesFfmpeg(j) && BUSY.has(j.state));
     return jobs.find((j) => j.state === 'queued' && !(usesFfmpeg(j) && ffmpegBusy)) || null;
   }
@@ -146,6 +173,14 @@ export function createQueue(deps) {
 
   /** Terminal transition: drop from the active set, record, notify, refill. */
   async function finish(job, state, error = null) {
+    const live = job.kind === 'live';
+    if (live) {
+      // Leftover blobs of parts that never reached a browser download.
+      for (const p of job.parts || []) if (p.state === 'saving' && p.blobUrl) deps.offscreen.revoke(p.blobUrl);
+      const saved = (job.parts || []).filter((p) => p.state === 'saved');
+      job.sizeBytes = saved.reduce((n, p) => n + (p.sizeBytes || 0), 0) || null;
+      job.downloadId = saved.length ? saved[saved.length - 1].downloadId : null;
+    }
     job.state = state;
     job.error = error;
     await deps.storage.remove(JOB_PREFIX + job.id);
@@ -167,10 +202,15 @@ export function createQueue(deps) {
         error,
         downloadId: job.downloadId ?? null,
         request: job.request,
+        live,
       });
       await deps.local.set({ history: history.slice(0, HISTORY_CAP) });
     }
-    if (state === 'done' && settings.notify) {
+    if (state === 'done' && settings.notify && live) {
+      const n = job.parts.length;
+      deps.notify(n > 1 ? 'Recording saved (' + n + ' parts)' : 'Recording saved',
+        'Saved: ' + (job.meta && job.meta.name || job.filename), job.id, job.downloadId ?? null);
+    } else if (state === 'done' && settings.notify) {
       deps.notify('Download finished', 'Downloaded: ' + (job.meta && job.meta.name || job.filename), job.id, job.downloadId ?? null);
     }
     await pump();
@@ -230,7 +270,8 @@ export function createQueue(deps) {
       error: null,
     };
     await save(job);
-    await pump();
+    if (job.kind === 'live') await startRecording(job);
+    else await pump();
     return (await getJob(job.id)) || job;
   }
 
@@ -247,10 +288,77 @@ export function createQueue(deps) {
     await finish(job, 'cancelled');
   }
 
+  // ---------------------------------------------------------------- live
+  async function stop(jobId) {
+    const job = await getJob(jobId);
+    if (!job || job.kind !== 'live' || job.state !== 'recording') return;
+    job.stopping = true;
+    await save(job);
+    await deps.offscreen.stop(job.id);
+  }
+
+  async function handleRecProgress(msg) {
+    const job = await getJob(msg.requestId);
+    if (!job || job.kind !== 'live' || job.state !== 'recording') return;
+    job.progress = { seconds: msg.seconds || 0, bytes: msg.bytes || 0, part: msg.part || 0 };
+    await save(job);
+  }
+
+  async function handleRecPart(msg) {
+    const job = await getJob(msg.requestId);
+    if (!job || job.kind !== 'live' || !['recording', 'saving'].includes(job.state)) {
+      if (msg.blobUrl) deps.offscreen.revoke(msg.blobUrl);
+      return;
+    }
+    const part = { n: msg.part, downloadId: null, sizeBytes: msg.sizeBytes || null, state: 'saving', blobUrl: msg.blobUrl };
+    job.parts.push(part);
+    await save(job);
+    try {
+      // Never Save As: a dialog every 30 minutes while the user is away helps no one.
+      part.downloadId = await deps.downloads.download({
+        url: msg.blobUrl, filename: partFilename(job.filename, msg.part, msg.part === 1 && msg.last === true), saveAs: false,
+      });
+      await save(job);
+    } catch {
+      await partEnded(job, part, false);
+    }
+  }
+
+  /** A part's browser download ended (or never started). */
+  async function partEnded(job, part, ok) {
+    if (part.blobUrl) deps.offscreen.revoke(part.blobUrl);
+    part.state = ok ? 'saved' : 'failed';
+    delete part.blobUrl;
+    await save(job);
+    await settleRecording(job);
+  }
+
+  /** A recording whose recorder ended is done once every part's download has. */
+  async function settleRecording(job) {
+    if (job.state !== 'saving' || job.parts.some((p) => p.state === 'saving')) return;
+    const saved = job.parts.filter((p) => p.state === 'saved').length;
+    if (!job.parts.length) return finish(job, 'failed', job.endError || 'Nothing was recorded');
+    if (job.endError) return finish(job, 'failed', job.endError);
+    if (saved < job.parts.length) return finish(job, 'failed', saved + ' of ' + job.parts.length + ' parts saved');
+    return finish(job, 'done');
+  }
+
+  /** The live job and part a browser download belongs to. */
+  async function findPart(downloadId) {
+    for (const job of await allJobs()) {
+      if (job.kind !== 'live') continue;
+      const part = (job.parts || []).find((p) => p.downloadId === downloadId && p.state === 'saving');
+      if (part) return { job, part };
+    }
+    return null;
+  }
+
   async function handleDownloadChanged(delta) {
     if (!delta || !delta.state) return;
     const st = delta.state.current;
     if (st !== 'complete' && st !== 'interrupted') return;
+    const hit = await findPart(delta.id);
+    if (hit) return partEnded(hit.job, hit.part, st === 'complete');
     const job = await findByDownloadId(delta.id);
     if (!job) return;
     if (st === 'complete') {
@@ -281,6 +389,13 @@ export function createQueue(deps) {
       if (msg.blobUrl) deps.offscreen.revoke(msg.blobUrl);
       return;
     }
+    if (job.kind === 'live') {
+      if (!msg.ok && msg.cancelled) return finish(job, 'cancelled');
+      job.state = 'saving';
+      job.endError = msg.ok ? null : (msg.error || LOST_RECORDING);
+      await save(job);
+      return settleRecording(job);
+    }
     if (!msg.ok) {
       return finish(job, msg.cancelled ? 'cancelled' : 'failed', msg.error || 'Download failed');
     }
@@ -303,6 +418,15 @@ export function createQueue(deps) {
   /** Refresh progress of in-flight browser downloads; catch missed events. */
   async function pollDirect() {
     for (const job of await allJobs()) {
+      if (job.kind === 'live') {
+        for (const part of (job.parts || []).filter((p) => p.state === 'saving' && p.downloadId != null)) {
+          const [item] = await deps.downloads.search({ id: part.downloadId });
+          if (item && (item.state === 'complete' || item.state === 'interrupted')) {
+            await partEnded(job, part, item.state === 'complete');
+          }
+        }
+        continue;
+      }
       if (job.downloadId == null || !HAS_DOWNLOAD.has(job.state)) continue;
       const [item] = await deps.downloads.search({ id: job.downloadId });
       if (!item) continue;
@@ -323,7 +447,8 @@ export function createQueue(deps) {
   }
 
   async function hasPollable() {
-    return (await allJobs()).some((j) => j.downloadId != null && HAS_DOWNLOAD.has(j.state));
+    return (await allJobs()).some((j) => (j.downloadId != null && HAS_DOWNLOAD.has(j.state))
+      || (j.kind === 'live' && (j.parts || []).some((p) => p.state === 'saving' && p.downloadId != null)));
   }
 
   /**
@@ -336,7 +461,7 @@ export function createQueue(deps) {
     for (const job of await allJobs()) {
       if (!usesOffscreen(job) || !BUSY.has(job.state) || active.has(job.id)) continue;
       if (now - (job.startedAt || 0) < HLS_LOST_GRACE_MS) continue;
-      await finish(job, 'failed', 'Stream download stopped unexpectedly — try again');
+      await finish(job, 'failed', job.kind === 'live' ? LOST_RECORDING : 'Stream download stopped unexpectedly — try again');
     }
   }
 
@@ -356,7 +481,7 @@ export function createQueue(deps) {
 
   async function retry(historyId) {
     const entry = (await getHistory()).find((h) => h.id === historyId);
-    if (!entry || !entry.request) throw new Error('nothing to retry');
+    if (!entry || !entry.request || entry.live) throw new Error('nothing to retry');
     return enqueue(entry.request);
   }
 
@@ -366,6 +491,9 @@ export function createQueue(deps) {
     handleDownloadChanged: serial(handleDownloadChanged),
     handleHlsProgress: serial(handleHlsProgress),
     handleHlsFinished: serial(handleHlsFinished),
+    stop: serial(stop),
+    handleRecProgress: serial(handleRecProgress),
+    handleRecPart: serial(handleRecPart),
     pollDirect: serial(pollDirect),
     rehydrate: serial(rehydrate),
     retry: serial(retry),
