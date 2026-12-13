@@ -5,13 +5,16 @@ each needs its own design before it is built.
 
 ## Planned features
 
-### Live stream follow-ups
-Live HLS recording shipped on 2026-12-13 (`docs/superpowers/specs/2026-12-13-live-recording-design.md`):
-Record / Stop, MP4 parts every 30 min or 1 GB. Left out of that first version:
-- **Live DASH** (`type="dynamic"`): needs the manifest clock (`availabilityStartTime`,
-  `$Number$` from wall time) to find the live edge. Locked today.
-- **Audio-only live streams** (radio) and MP3 recording of a live stream. Locked today.
-- **Record from the start of the DVR window** instead of the live edge.
+None open.
+
+- Done on 2026-12-13 (branch `backlog-finish`), the live stream follow-ups:
+  - **Live DASH** is recorded. `mpdLiveSegments` places a numbered template by the
+    manifest clock (`availabilityStartTime`, one piece behind the newest for clock
+    skew, inside `timeShiftBufferDepth`), or reads a SegmentTimeline; the newest
+    period is used; a manifest that turns static ends the recording.
+  - **Audio-only live streams** (radio) record as M4A, and **Record as MP3** records
+    any live stream's sound as MP3 parts.
+  - **Record from the start of the DVR window**: a setting, off by default.
 
 ## Code review and refactoring (2026-12-13)
 
@@ -47,14 +50,14 @@ every path.
 - WR-11: a save cut off by a service-worker restart is picked up on start-up.
 - WR-12: a failed history write no longer stops the notification or the queue.
 
-**Still open (found while fixing):**
-- **Referer never reaches chrome.downloads.** Session rules don't apply to
-  browser downloads, so a direct file whose CDN needs the Referer always fails
-  there (`SERVER_FAILED`) and is fetched by the offscreen page instead. This was
-  seen in the e2e run. The fallback now uses a disk-backed Blob, but the file
-  still passes through the extension.
-- **Separate live audio whose init changes mid-part** keeps its old init until
-  its pieces are cut. Cutting it needs the audio change lined up with the video.
+**Found while fixing, done on 2026-12-13 (branch `backlog-finish`):**
+- **Referer never reaches chrome.downloads.** This is a browser limit: session
+  rules don't apply to browser downloads, and `chrome.downloads` refuses a
+  `Referer` header. A host whose file only downloaded through the offscreen
+  fetch is now remembered for the session, so its next files skip the doomed
+  browser try. Those files still pass through the extension.
+- **Separate live audio whose init changes mid-part** now ends the part at the
+  audio's change time, so new audio pieces always play with their own init.
 
 **Refactor (no behaviour change; the e2e suite must stay 22/22):**
 1. Split `service_worker.js` (804 lines) into capture store, frames, offscreen
