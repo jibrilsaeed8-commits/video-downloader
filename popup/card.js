@@ -8,7 +8,7 @@ import { openListbox } from './listbox.js';
 import { openMenu } from './menu.js';
 import {
   formatDuration, optionShort, optionLabel, sizeLabel, humanSize,
-  progressText, progressFraction, recordingParts,
+  progressText, progressFraction, recordingParts, optionUrl,
 } from './format.js';
 
 const BADGES = { fmt: 'FMT', hls: 'HLS', file: 'FILE', dash: 'DASH' };
@@ -63,7 +63,7 @@ function detailsEl(source, option, a) {
     ['Size', option ? sizeLabel(option) || 'unknown' : '—'],
     ['Site', source.site || '—'],
   ];
-  const url = option ? option.url || option.hlsVariantUrl : source.urls && source.urls[0];
+  const url = optionUrl(source, option);
   const dl = h('dl', { class: 'details' });
   for (const [k, v] of rows) dl.append(h('dt', { text: k }), h('dd', { text: v, title: v }));
   if (url) {
@@ -158,7 +158,7 @@ export function renderCard(source, view, ctx) {
     more.addEventListener('click', () => openMenu(more, source.live ? [
       { label: 'Record', onClick: () => a.download(source, option.id, 'av', false) },
       'sep',
-      { label: 'Copy URL', onClick: () => a.copy(option.hlsVariantUrl) },
+      { label: 'Copy URL', onClick: () => a.copy(optionUrl(source, option)) },
       { label: view.detailsOpen ? 'Hide details' : 'Details', hint: 'format, source', onClick: () => a.toggleDetails(source.id) },
     ] : [
       { label: 'Download', onClick: () => a.download(source, option.id, 'av', false) },
@@ -170,7 +170,7 @@ export function renderCard(source, view, ctx) {
         onClick: () => a.download(source, option.id, 'audio', false),
       },
       'sep',
-      { label: 'Copy URL', onClick: () => a.copy(option.url || option.hlsVariantUrl) },
+      { label: 'Copy URL', onClick: () => a.copy(optionUrl(source, option)) },
       { label: view.detailsOpen ? 'Hide details' : 'Details', hint: 'format, size, source', onClick: () => a.toggleDetails(source.id) },
     ]));
 

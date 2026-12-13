@@ -40,6 +40,11 @@ export function optionShort(o) {
   return o.height ? (o.container || '') + ' ' + o.height + 'p' : (o.container || 'Audio');
 }
 
+/** The address "Copy URL" and Details show: the file, the playlist, or the DASH manifest. */
+export function optionUrl(source, option) {
+  return (option && (option.url || option.hlsVariantUrl || option.dashUrl)) || (source.urls && source.urls[0]) || null;
+}
+
 export function formatDuration(sec) {
   if (sec == null || !Number.isFinite(sec)) return '';
   const t = Math.round(sec);

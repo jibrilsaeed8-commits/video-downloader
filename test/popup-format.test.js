@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction, recordingParts } from '../popup/format.js';
+import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction, recordingParts, optionUrl } from '../popup/format.js';
 
 test('humanSize', () => {
   assert.equal(humanSize(1536), '1.5 KB');
@@ -113,4 +113,14 @@ test('recording parts: time, details and saving apart, for the card to style', (
   assert.deepEqual(recordingParts({ ...job, stopping: true }, 0), { saving: true, seconds: 754, time: '12:34', meta: '' });
   // A report a little behind what the timer already showed doesn't step it back.
   assert.equal(recordingParts(job, 0, { seconds: 757, at: 0 }).time, '12:37');
+});
+
+test('optionUrl: the address to copy, for every kind of option', () => {
+  const src = { urls: ['https://cdn.test/a.mpd'] };
+  assert.equal(optionUrl(src, { url: 'https://cdn.test/f.mp4' }), 'https://cdn.test/f.mp4');
+  assert.equal(optionUrl(src, { hlsVariantUrl: 'https://cdn.test/v.m3u8' }), 'https://cdn.test/v.m3u8');
+  // DASH options have neither: the manifest is the address.
+  assert.equal(optionUrl(src, { url: null, hlsVariantUrl: null, dashUrl: 'https://cdn.test/a.mpd' }), 'https://cdn.test/a.mpd');
+  assert.equal(optionUrl(src, null), 'https://cdn.test/a.mpd');
+  assert.equal(optionUrl({ urls: [] }, {}), null);
 });

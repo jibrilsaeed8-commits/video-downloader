@@ -522,3 +522,14 @@ test('live history entries cannot be retried', async () => {
   const [h] = (await deps.local.get('history')).history;
   await assert.rejects(q.retry(h.id));
 });
+
+test('a history write that fails (storage full) still notifies and starts the next job', async () => {
+  const { q, deps, calls } = setup({ maxConcurrent: 1 });
+  const set = deps.local.set.bind(deps.local);
+  deps.local.set = async (obj) => { if ('history' in obj) throw new Error('QUOTA_BYTES quota exceeded'); return set(obj); };
+  await q.enqueue(direct(1)); await q.enqueue(direct(2));
+  assert.deepEqual(await states(q), { s1: 'running', s2: 'queued' });
+  await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+  assert.deepEqual(await states(q), { s2: 'running' });
+  assert.equal(calls.notify.length, 1);
+});
