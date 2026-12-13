@@ -23,6 +23,7 @@ import {
 import { buildSources, effectiveFilename, frameTarget } from './sources.js';
 import { contentScriptFiles } from './content-scripts.js';
 import { probeHls } from './hls-probe.js';
+import { probeDash } from './dash-probe.js';
 import { createQueue, usesOffscreen } from './downloads.js';
 import { createHub } from './ui-hub.js';
 import { loadSettings, saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
@@ -195,6 +196,9 @@ function addCapture(tabId, entry) {
   // The Referer rule must be in place before the probe's first request.
   const refererReady = referers.ensure(entry.url, stored.pageUrl);
   if (stored.kind === 'hls') refererReady.then(() => probe(entry.url, tabId));
+  else if (stored.kind === 'dash' && !stored.extractor) {
+    refererReady.then(() => probe(entry.url, tabId, false, 'dash', stored.pageUrl));
+  }
   else if (stored.kind === 'progressive' && !stored.extractor && !stored.contentType && !stored.notMedia) {
     refererReady.then(() => checkFileCapture(tabId, stored.url));
   }
@@ -225,12 +229,19 @@ async function checkFileCapture(tabId, url) {
   }
 }
 
-/** Fetch + parse an HLS playlist once; cards fill in when it lands. */
-async function probe(url, tabId, force = false) {
+/**
+ * Fetch + parse an HLS playlist or DASH manifest once; cards fill in when it
+ * lands. DASH pieces may come from other hosts than the .mpd: give them the
+ * page's Referer too.
+ */
+async function probe(url, tabId, force = false, kind = 'hls', pageUrl = null) {
   if (probing.has(url) || (!force && hlsInfo.has(url))) return;
   probing.add(url);
   try {
-    const info = await probeHls(url);
+    const info = kind === 'dash' ? await probeDash(url) : await probeHls(url);
+    if (kind === 'dash' && info.ok) {
+      await Promise.all(info.hosts.map((h) => referers.ensure('https://' + h + '/', pageUrl)));
+    }
     hlsInfo.set(url, info);
     session.set({ [`hls:${url}`]: info });
   } finally {
@@ -578,6 +589,7 @@ async function forceDetect(tabId) {
   for (const c of captureMap.get(tabId) || []) {
     const info = hlsInfo.get(c.url);
     if (c.kind === 'hls' && (!info || !info.ok)) probe(c.url, tabId, true);
+    else if (c.kind === 'dash' && !c.extractor && (!info || !info.ok)) probe(c.url, tabId, true, 'dash', c.pageUrl);
   }
   tabChanged(tabId);
 }

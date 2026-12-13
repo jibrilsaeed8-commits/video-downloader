@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { probeDash } from '../background/dash-probe.js';
+
+const URL_ = 'https://site.test/v/a.mpd';
+const fake = (body, ok = true, status = 200) => async (url, init) => {
+  assert.equal(init.credentials, 'omit');
+  return { ok, status, text: async () => body };
+};
+const MPD = `<MPD type="static" mediaPresentationDuration="PT30S"><Period>
+  <AdaptationSet mimeType="video/mp4" codecs="avc1.64001f"><SegmentTemplate media="$Number$.m4s" duration="2"/>
+    <Representation id="v1" bandwidth="900000" width="640" height="360"/>
+    <Representation id="v2" bandwidth="2500000" width="1280" height="720"/></AdaptationSet>
+  <AdaptationSet mimeType="audio/mp4" codecs="mp4a.40.2"><SegmentTemplate media="a$Number$.m4s" duration="2"/>
+    <Representation id="a1" bandwidth="128000"/></AdaptationSet>
+</Period></MPD>`;
+
+test('probeDash: a manifest gives its qualities, length and hosts', async () => {
+  const info = await probeDash(URL_, fake(MPD));
+  assert.equal(info.ok, true);
+  assert.equal(info.kind, 'dash');
+  assert.equal(info.duration, 30);
+  assert.equal(info.video.length, 2);
+  assert.equal(info.audio.length, 1);
+  assert.deepEqual(info.hosts, ['site.test']);
+  assert.equal(info.live, false);
+  assert.equal(info.encrypted, false);
+});
+
+test('probeDash: JSON, HTML, HTTP errors and network errors are {ok:false}', async () => {
+  assert.deepEqual(await probeDash(URL_, fake('{"cdns":{}}')), { ok: false });
+  assert.deepEqual(await probeDash(URL_, fake('<html><body>nope</body></html>')), { ok: false });
+  assert.deepEqual(await probeDash(URL_, fake(MPD, false, 404)), { ok: false });
+  assert.deepEqual(await probeDash(URL_, async () => { throw new Error('offline'); }), { ok: false });
+});
