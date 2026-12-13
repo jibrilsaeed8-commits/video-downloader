@@ -31,7 +31,7 @@ export function usesOffscreen(job) {
 
 /** Jobs that need ffmpeg, which runs one job at a time. */
 function usesFfmpeg(job) {
-  return job.kind === 'hls' || job.kind === 'convert';
+  return job.kind === 'hls' || job.kind === 'convert' || job.kind === 'dash';
 }
 
 /** A busy offscreen job missing from the offscreen document this long after its start is lost. */
@@ -83,8 +83,12 @@ export function createQueue(deps) {
 
   let seq = 0;
 
-  /** 'hls': offscreen stream download; 'convert': offscreen file fetch + MP3; else chrome.downloads. */
+  /**
+   * 'dash' / 'hls': offscreen stream download (MP3 rows of a stream too);
+   * 'convert': offscreen file fetch + MP3; else chrome.downloads.
+   */
   function kindOf(option) {
+    if (option && option.dashUrl) return 'dash';
     if (option && option.hlsVariantUrl) return 'hls';
     return option && option.mp3Kbps ? 'convert' : 'direct';
   }

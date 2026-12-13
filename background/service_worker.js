@@ -472,6 +472,10 @@ const queue = createQueue({
         mode: job.mode,
         mp3Kbps: job.option.mp3Kbps || null,
         title: (job.meta && job.meta.name) || '',
+        dashUrl: job.option.dashUrl || null,
+        dashVideo: job.option.dashVideo || null,
+        dashAudio: job.option.dashAudio || null,
+        container: job.option.container || null,
       });
       if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the job');
     },
@@ -551,7 +555,6 @@ async function startDownload({ tabId, sourceId, optionId, mode, saveAs }) {
   const source = sources.find((s) => s.id === sourceId);
   if (!source) throw new Error('This video is no longer on the page — refresh the list.');
   if (source.locked) throw new Error('This video is locked by the site.');
-  if (source.kind === 'dash') throw new Error('DASH not supported yet');
 
   const settings = await getSettings();
   let option;

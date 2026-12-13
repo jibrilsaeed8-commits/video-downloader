@@ -3,7 +3,7 @@
  *
  * Handles messages from the service worker:
  *   hls.probe      — fetch + parse playlist, return kind/variants/encrypted
- *   hls.download   — start a job; replies at once with {ok, started}. The
+ *   hls.download   — start a job (HLS, or DASH when dashUrl is set); replies at once with {ok, started}. The
  *                    result arrives later as a separate `hls.finished` message
  *                    so no long-lived reply channel depends on the SW staying
  *                    alive for the whole download.
@@ -22,7 +22,9 @@
 'use strict';
 
 import { parseM3U8 } from './m3u8-parser.js';
-import { fetchMediaPlaylist, downloadSegments, isAbort } from './hls-downloader.js';
+import { fetchMediaPlaylist, downloadSegments, isAbort, fetchBytes } from './hls-downloader.js';
+import { mpdSegments, splitRanges } from './mpd-parser.js';
+import { outputFor } from './job-output.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { grabFrame } from './thumbnail.js';
 
@@ -50,7 +52,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const ctrl = new AbortController();
     activeDownloads.set(requestId, ctrl);
 
-    runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal, mp3 ? 'audio' : mode, mp3)
+    const dash = typeof message.dashUrl === 'string'
+      ? { url: message.dashUrl, video: message.dashVideo || null, audio: message.dashAudio || null, container: message.container || null }
+      : null;
+    runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal, mp3 ? 'audio' : mode, mp3, dash)
       .then((result) => finished({ requestId, ok: true, ...result }))
       .catch((err) => {
         const cancelled = isAbort(err) || ctrl.signal.aborted;
@@ -269,9 +274,11 @@ async function handleProbe(url) {
  * @param {'av'|'audio'} [mode]  'audio': only the audio, as .m4a — from the
  *   separate audio rendition when there is one, else stripped from the variant
  * @param {{kbps: number, title: string}|null} [mp3]  encode the audio to MP3 (mode 'audio')
+ * @param {{url: string, video: string|null, audio: string|null, container: string|null}|null} [dash]
+ *   a DASH quality: the tracks are representation keys of this .mpd, not playlist URLs
  * @returns {Promise<{blobUrl: string, sizeBytes: number}>}
  */
-async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode = 'av', mp3 = null) {
+async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode = 'av', mp3 = null, dash = null) {
   const progress = (extra) => {
     chrome.runtime.sendMessage({ type: 'hls.progress', requestId, ...extra })
       .catch(() => { /* SW asleep / popup closed */ });
@@ -284,20 +291,30 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
 
   const tag = 'j' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
   const audioOnly = mode === 'audio';
+  // HLS: playlist URLs. DASH: representation keys of one manifest.
+  const video = dash ? dash.video : videoUrl;
+  const audio = dash ? dash.audio : audioUrl;
   const tracks = audioOnly
-    ? [{ name: 'a', url: audioUrl || videoUrl }]
-    : [{ name: 'v', url: videoUrl }];
-  if (!audioOnly && audioUrl) tracks.push({ name: 'a', url: audioUrl });
+    ? [{ name: 'a', ref: audio || video }]
+    : [{ name: 'v', ref: video }];
+  if (!audioOnly && audio) tracks.push({ name: 'a', ref: audio });
+  if (tracks.some((t) => !t.ref)) throw new Error('Nothing to download for this quality');
 
+  const mpdText = dash
+    ? new TextDecoder().decode(await fetchBytes(dash.url, { signal, credentials: 'omit' }, { what: 'Manifest' }))
+    : null;
   for (const t of tracks) {
-    t.segments = (await fetchMediaPlaylist(t.url, signal)).segments;
+    t.segments = dash
+      ? await dashTrackSegments(dash.url, mpdText, t.ref, signal)
+      : (await fetchMediaPlaylist(t.ref, signal)).segments;
     if (t.segments.length === 0) throw new Error('Playlist has no segments');
     t.files = t.segments.map((_, i) => tag + '_' + t.name + '_' + String(i).padStart(5, '0'));
   }
 
   const total = tracks.reduce((n, t) => n + t.segments.length, 0);
   const written = new Set();
-  const outFile = tag + (mp3 ? '_out.mp3' : audioOnly ? '_out.m4a' : '_out.mp4');
+  const output = outputFor({ tag, audioOnly, mp3, container: dash && dash.container, dash: Boolean(dash) });
+  const outFile = output.file;
   let done = 0;
   let bytes = 0;
 
@@ -332,7 +349,8 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
         if (tracks.length > 1) args.push('-map', '0:v:0?', '-map', '1:a:0');
         args.push('-c', 'copy');
       }
-      args.push('-bsf:a', 'aac_adtstoasc', outFile);
+      if (output.adtsToAsc) args.push('-bsf:a', 'aac_adtstoasc');
+      args.push(outFile);
     }
 
     if (mp3) {
@@ -348,8 +366,7 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
     try { await ffmpeg.deleteFile(outFile); } catch { /* ignore */ }
     if (signal.aborted) throw new Error('cancelled');
 
-    const type = mp3 ? 'audio/mpeg' : audioOnly ? 'audio/mp4' : 'video/mp4';
-    const blobUrl = URL.createObjectURL(new Blob([out], { type }));
+    const blobUrl = URL.createObjectURL(new Blob([out], { type: output.type }));
     return { blobUrl, sizeBytes: out.byteLength };
   } finally {
     // On failure/cancel, clean up whatever reached the FS — unless the
@@ -359,6 +376,32 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
       try { await ffmpeg.deleteFile(outFile); } catch { /* not created */ }
     }
   }
+}
+
+/** Total size of a file from a one-byte Range request's Content-Range, or null. */
+async function remoteSize(url, signal) {
+  try {
+    const resp = await fetch(url, { signal, credentials: 'omit', headers: { Range: 'bytes=0-0' } });
+    const range = resp.headers.get('content-range'); // "bytes 0-0/12345"
+    if (resp.body) resp.body.cancel().catch(() => {});
+    const m = range && /\/(\d+)\s*$/.exec(range);
+    return m ? Number(m[1]) : null;
+  } catch (err) {
+    if (signal.aborted) throw err;
+    return null;
+  }
+}
+
+/**
+ * The pieces of one DASH quality, init first. A one-file quality (SegmentBase)
+ * is fetched in 4 MB ranges when its size is known — progress and retries per
+ * piece — else as one piece.
+ */
+async function dashTrackSegments(mpdUrl, mpdText, key, signal) {
+  const { segments, wholeFile } = mpdSegments(mpdText, mpdUrl, key);
+  if (!wholeFile) return segments;
+  const size = await remoteSize(segments[0].url, signal);
+  return size ? splitRanges(segments[0].url, size) : segments;
 }
 
 async function deleteAll(ffmpeg, names) {

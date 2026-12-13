@@ -364,3 +364,32 @@ test('conversion progress keeps the ratio while converting', async () => {
   assert.equal(j.state, 'muxing');
   assert.equal(j.progress.ratio, 0.4);
 });
+
+// ---- DASH: stream download through the offscreen ffmpeg job
+
+const dash = (n, o = {}) => ({
+  sourceId: 'd' + n, tabId: 1, mode: 'av', filename: 'd' + n + '.mp4', saveAs: false,
+  option: { id: 'od' + n, dashUrl: 'https://x.test/' + n + '.mpd', dashVideo: '0/0/1', dashAudio: '0/1/0', container: 'MP4', ...o },
+  meta: { name: 'Dash ' + n, thumbnail: null, site: 'x.test' },
+});
+
+test('a DASH quality is a dash job started in the offscreen document', async () => {
+  const { q, calls } = setup();
+  const job = await q.enqueue(dash(1));
+  assert.equal(job.kind, 'dash');
+  assert.deepEqual(calls.offStart, [job.id]);
+  assert.equal(calls.download.length, 0);
+});
+
+test('a DASH MP3 row is a dash job too', async () => {
+  const { q } = setup();
+  const job = await q.enqueue(dash(1, { container: 'MP3', mp3Kbps: 192, dashVideo: null }));
+  assert.equal(job.kind, 'dash');
+});
+
+test('DASH and HLS jobs share ffmpeg: one at a time', async () => {
+  const { q, calls } = setup({ maxConcurrent: 3 });
+  await q.enqueue(dash(1)); await q.enqueue(hls(2));
+  assert.deepEqual(await states(q), { d1: 'running', h2: 'queued' });
+  assert.equal(calls.offStart.length, 1);
+});
