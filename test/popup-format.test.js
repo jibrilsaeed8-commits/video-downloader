@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction, recordingParts, optionUrl } from '../popup/format.js';
+import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction, recordingParts, optionUrl, needsConfirm } from '../popup/format.js';
 
 test('humanSize', () => {
   assert.equal(humanSize(1536), '1.5 KB');
@@ -123,4 +123,14 @@ test('optionUrl: the address to copy, for every kind of option', () => {
   assert.equal(optionUrl(src, { url: null, hlsVariantUrl: null, dashUrl: 'https://cdn.test/a.mpd' }), 'https://cdn.test/a.mpd');
   assert.equal(optionUrl(src, null), 'https://cdn.test/a.mpd');
   assert.equal(optionUrl({ urls: [] }, {}), null);
+});
+
+test('needsConfirm: very large stream downloads ask first, HLS and DASH alike; live never', () => {
+  const big = { bitrateKbps: 8000, sizeBytes: 2 * 1024 ** 3 };
+  assert.equal(needsConfirm({ kind: 'hls' }, big), true);
+  assert.equal(needsConfirm({ kind: 'dash' }, big), true); // ffmpeg holds every piece in memory
+  assert.equal(needsConfirm({ kind: 'dash' }, { bitrateKbps: 25000 }), true);
+  assert.equal(needsConfirm({ kind: 'hls' }, { bitrateKbps: 8000, sizeBytes: 900 * 1024 ** 2 }), false);
+  assert.equal(needsConfirm({ kind: 'hls', live: true }, big), false);
+  assert.equal(needsConfirm({ kind: 'file' }, big), false); // saved by the browser, not in memory
 });

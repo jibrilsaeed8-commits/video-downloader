@@ -29,6 +29,7 @@ import { parseM3U8 } from './m3u8-parser.js';
 import { fetchMediaPlaylist, downloadSegments, isAbort, fetchBytes } from './hls-downloader.js';
 import { mpdSegments, splitRanges } from './mpd-parser.js';
 import { isFromServiceWorker } from './sender-check.js';
+import { readIntoBlob } from './blob-reader.js';
 import { outputFor } from './job-output.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { grabFrame } from './thumbnail.js';
@@ -215,24 +216,18 @@ async function runFile(requestId, url, signal, mp3 = null) {
   if (!res.ok) throw new Error('Server refused the file (HTTP ' + res.status + ')');
   const total = Number(res.headers.get('content-length')) || 0;
   if (mp3 && total > MAX_CONVERT_BYTES) throw new Error('This file is too big to convert to MP3 in the browser.');
-  const reader = res.body.getReader();
-  const chunks = [];
-  let bytes = 0;
   let last = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    bytes += value.length;
-    if (Date.now() - last >= FILE_PROGRESS_MS) {
+  // Folded into a disk-backed Blob as it arrives; an MP3 source stops at the limit.
+  const blob = await readIntoBlob(res.body.getReader(), {
+    type: res.headers.get('content-type') || 'application/octet-stream',
+    maxBytes: mp3 ? MAX_CONVERT_BYTES : 0,
+    onBytes: (bytes) => {
+      if (Date.now() - last < FILE_PROGRESS_MS) return;
       last = Date.now();
       chrome.runtime.sendMessage({ type: 'hls.progress', requestId, done: 0, total, bytes }).catch(() => {});
-    }
-  }
-  const blob = new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' });
+    },
+  });
   if (!mp3) return { blobUrl: URL.createObjectURL(blob), sizeBytes: blob.size };
-  chunks.length = 0;
-  if (blob.size > MAX_CONVERT_BYTES) throw new Error('This file is too big to convert to MP3 in the browser.');
   return convertToMp3(ffmpeg, requestId, blob, signal, mp3);
 }
 

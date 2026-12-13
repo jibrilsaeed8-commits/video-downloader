@@ -12,7 +12,6 @@ import {
 } from './format.js';
 
 const BADGES = { fmt: 'FMT', hls: 'HLS', file: 'FILE', dash: 'DASH' };
-const LARGE_KBPS = 20000; // HLS above this asks before starting (≈ 4K)
 
 /** Site thumbnails that failed to load this session (shown as the frame instead). */
 const brokenThumbs = new Set();
@@ -226,10 +225,7 @@ function patchRecording(text, job, suffix) {
   text.replaceChildren(...parts.filter(Boolean));
 }
 
-/** True when starting this option should ask first (very large HLS). */
-export function needsConfirm(source, option) {
-  return source.kind === 'hls' && !source.live && option && (option.bitrateKbps || 0) > LARGE_KBPS;
-}
+export { needsConfirm } from './format.js';
 
 /** Cancel for a download, Stop for a recording, nothing while saving. */
 export function jobButton(job, onCancel, onStop) {

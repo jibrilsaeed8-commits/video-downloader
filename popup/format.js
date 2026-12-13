@@ -40,6 +40,17 @@ export function optionShort(o) {
   return o.height ? (o.container || '') + ' ' + o.height + 'p' : (o.container || 'Audio');
 }
 
+/** HLS/DASH above this bitrate ask before starting (about 4K). */
+const LARGE_KBPS = 20000;
+/** HLS/DASH estimated above this ask too: ffmpeg.wasm holds every piece in memory. */
+const LARGE_STREAM_BYTES = 1536 * 1024 * 1024;
+
+/** True when starting this option should ask first (a very large stream download). */
+export function needsConfirm(source, option) {
+  if (!option || source.live || (source.kind !== 'hls' && source.kind !== 'dash')) return false;
+  return (option.bitrateKbps || 0) > LARGE_KBPS || (option.sizeBytes || 0) > LARGE_STREAM_BYTES;
+}
+
 /** The address "Copy URL" and Details show: the file, the playlist, or the DASH manifest. */
 export function optionUrl(source, option) {
   return (option && (option.url || option.hlsVariantUrl || option.dashUrl)) || (source.urls && source.urls[0]) || null;
