@@ -6,11 +6,13 @@
  * decoded by a <video> element; a blob is same-origin, so the canvas isn't
  * tainted. HLS: the first segment (plus init segment) is decoded the same way
  * when it is fragmented MP4, else by ffmpeg (MPEG-TS) — only while ffmpeg is
- * free, so a preview never waits behind a download.
+ * free, so a preview never waits behind a download. DASH: the manifest's
+ * smallest video quality, init piece + first piece (or the start of the file).
  */
 
 import { fetchMediaPlaylist, downloadSegments } from './hls-downloader.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
+import { mpdSegments } from './mpd-parser.js';
 
 /** Frame width in px; the card shows it at 88px (×2 for sharp screens). */
 const WIDTH = 240;
@@ -129,8 +131,20 @@ async function hlsParts(url, signal) {
   return { parts, fmp4: Boolean(init) };
 }
 
+/** Bytes to decode for one DASH quality: its first pieces, or the start of its one file. */
+async function dashParts(url, key, signal) {
+  const res = await fetch(url, { signal, credentials: 'include' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const { segments, wholeFile } = mpdSegments(await res.text(), url, key);
+  if (wholeFile) return readPrefix(segments[0].url, FILE_BYTES, signal);
+  const pick = segments.slice(0, 2); // init + first piece (a list with no init: two pieces)
+  const parts = [];
+  await downloadSegments({ segments: pick, concurrency: 1, signal, onSegment: (i, data) => { parts[i] = data; } });
+  return parts;
+}
+
 /**
- * @param {{kind: 'file'|'hls', url: string}} target
+ * @param {{kind: 'file'|'hls'|'dash', url: string, key?: string}} target
  * @param {() => boolean} ffmpegFree  true when no download is using ffmpeg
  * @returns {Promise<{dataUrl: string|null, busy?: boolean}>}
  */
@@ -141,7 +155,9 @@ export async function grabFrame(target, ffmpegFree) {
     if (target.kind === 'file') {
       return { dataUrl: await frameFromBytes(await readPrefix(target.url, FILE_BYTES, ctrl.signal), ctrl.signal) };
     }
-    const { parts, fmp4 } = await hlsParts(target.url, ctrl.signal);
+    const { parts, fmp4 } = target.kind === 'dash'
+      ? { parts: await dashParts(target.url, target.key, ctrl.signal), fmp4: true }
+      : await hlsParts(target.url, ctrl.signal);
     if (fmp4) {
       const dataUrl = await frameFromBytes(parts, ctrl.signal);
       if (dataUrl) return { dataUrl };

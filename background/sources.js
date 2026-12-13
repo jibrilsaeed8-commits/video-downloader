@@ -110,9 +110,10 @@ function matchesMain(source, mainVideo) {
 
 /**
  * What to grab a preview frame from, for a card with no site thumbnail:
- * a file's own URL, or an HLS stream's smallest video variant. `captureUrl`
- * is the capture the frame is stored on. Null when there's nothing to grab.
- * @returns {{kind: 'file'|'hls', url: string, captureUrl: string}|null}
+ * a file's own URL, an HLS stream's smallest video variant, or a DASH
+ * manifest's smallest video quality (`key`). `captureUrl` is the capture the
+ * frame is stored on. Null when there's nothing to grab.
+ * @returns {{kind: 'file'|'hls'|'dash', url: string, key?: string, captureUrl: string}|null}
  */
 export function frameTarget(source) {
   if (!source || source.locked || !source.urls || !source.urls.length) return null;
@@ -120,6 +121,9 @@ export function frameTarget(source) {
   if (!video.length) return null;
   const smallest = video.reduce((a, b) => ((b.height || Infinity) < (a.height || Infinity) ? b : a));
   if (smallest.hlsVariantUrl) return { kind: 'hls', url: smallest.hlsVariantUrl, captureUrl: source.urls[0] };
+  if (smallest.dashUrl && smallest.dashVideo) {
+    return { kind: 'dash', url: smallest.dashUrl, key: smallest.dashVideo, captureUrl: source.urls[0] };
+  }
   if (smallest.url) return { kind: 'file', url: smallest.url, captureUrl: source.urls[0] };
   return null;
 }

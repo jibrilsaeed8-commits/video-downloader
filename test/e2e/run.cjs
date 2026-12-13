@@ -383,7 +383,7 @@ function streams(file) {
       await popup.close();
       await d.page.close();
     });
-    await check('13. DASH pieces named like files (.m4v) get no FILE cards', async () => {
+    await check('13. DASH pieces named like files (.m4v) get no FILE cards; the DASH card gets a frame', async () => {
       const d = await openPage('dashm4v.html');
       const popup = await openPopup(d.tabId);
       await popup.waitForSelector('.card:has(.badge.dash) .split .main', { timeout: 15000 });
@@ -393,6 +393,10 @@ function streams(file) {
       expect(pieces.length === 0, 'pieces kept as captures: ' + pieces.join(', '));
       const cards = (await popup.$$('.card')).length;
       expect(cards === 1, 'expected only the DASH card, got ' + cards);
+      const img = '.card:has(.badge.dash) .thumb img.cover';
+      await waitFor(async () => (await popup.$eval(img, (i) => i.src).catch(() => '')).startsWith('data:image/jpeg'), 30000, 'DASH card frame');
+      const w = await popup.$eval(img, (i) => i.naturalWidth);
+      expect(w === 240, 'DASH frame should be 240px wide, got ' + w);
       await popup.close();
       await d.page.close();
     });

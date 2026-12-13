@@ -92,11 +92,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (type === 'thumb.grab') {
-    if (typeof message.url !== 'string' || !['file', 'hls'].includes(message.kind)) {
+    if (typeof message.url !== 'string' || !['file', 'hls', 'dash'].includes(message.kind)
+      || (message.kind === 'dash' && typeof message.key !== 'string')) {
       sendResponse({ ok: false, dataUrl: null });
       return false;
     }
-    grabFrame({ kind: message.kind, url: message.url }, () => activeDownloads.size === 0)
+    grabFrame({ kind: message.kind, url: message.url, key: message.key }, () => activeDownloads.size === 0)
       .then((r) => sendResponse({ ok: true, ...r }));
     return true; // async
   }

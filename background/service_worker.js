@@ -133,7 +133,7 @@ function requestFrames(tabId, sources, force = false) {
 
 async function grabFrameFor(tabId, target, key) {
   await ensureOffscreen();
-  const reply = await chrome.runtime.sendMessage({ type: 'thumb.grab', kind: target.kind, url: target.url });
+  const reply = await chrome.runtime.sendMessage({ type: 'thumb.grab', kind: target.kind, url: target.url, key: target.key });
   maybeCloseOffscreen();
   if (reply && reply.busy) { frameTried.delete(key); return; } // ffmpeg busy: next popup update retries
   if (!reply || !reply.dataUrl) return;

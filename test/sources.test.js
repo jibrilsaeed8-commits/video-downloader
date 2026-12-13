@@ -540,3 +540,12 @@ test('DASH: an E-AC-3-only audio set saves as Matroska audio, never M4A', () => 
   assert.deepEqual(aud.map((o) => o.container), ['MKV']);
   assert.equal(effectiveFilename(s, aud[0], 'audio'), 'Page.mka');
 });
+
+test('frameTarget: DASH uses its smallest video quality', async () => {
+  const { frameTarget } = await import('../background/sources.js');
+  const small = vRep(360);
+  const { sources } = dashCard(dashInfo({ video: [vRep(720), small], audio: [aRep(1)] }));
+  assert.deepEqual(frameTarget(sources[0]), { kind: 'dash', url: MPD, key: small.key, captureUrl: MPD });
+  const audioOnly = dashCard(dashInfo({ video: [], audio: [aRep(1)] })).sources[0];
+  assert.equal(frameTarget(audioOnly), null);
+});
