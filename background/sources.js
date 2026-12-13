@@ -487,6 +487,49 @@ function mergeSameVideoHls(groups) {
   }
 }
 
+/** host + path of a URL, query left out. */
+function pathOf(url) {
+  try { const u = new URL(url); return u.host + u.pathname; } catch { return url; }
+}
+
+/**
+ * Live streams (Twitch) re-fetch their master playlist with a new query, and
+ * every fetch hands out freshly signed quality URLs, so neither the masters nor
+ * the playlists the player loads match each other. Masters at the same address
+ * (query left out) become one card: the first one's, so a rename or recording
+ * stays on it, with the newest one's qualities, since older signed URLs expire.
+ * A bare live playlist is dropped when a live master card is in the tab: it is
+ * one of that master's qualities. Mutates `groups`.
+ */
+function mergeLiveHls(groups) {
+  const usable = (s) => s.live && !s._hint && !s.locked && !s.probing && !s.probeFailed && s.options.length > 0;
+  const byPath = new Map(); // address -> [[key, card], ...]
+  let anyMaster = false;
+  for (const [key, s] of groups) {
+    if (!usable(s)) continue;
+    if (s.kind === 'fmt') { anyMaster = true; continue; } // a site's own live card (YouTube)
+    if (s.kind !== 'hls' || !s._master) continue;
+    anyMaster = true;
+    const path = pathOf(s.urls[0]);
+    if (!byPath.has(path)) byPath.set(path, []);
+    byPath.get(path).push([key, s]);
+  }
+  for (const list of byPath.values()) {
+    if (list.length < 2) continue;
+    const first = list.reduce((a, b) => (b[1].foundAt < a[1].foundAt ? b : a))[1];
+    const newest = list.reduce((a, b) => (b[1]._lastAt > a[1]._lastAt ? b : a))[1];
+    first.options = newest.options;
+    for (const [key, s] of list) {
+      if (s === first) continue;
+      for (const u of s.urls) if (!first.urls.includes(u)) first.urls.push(u);
+      if (!first.thumbnail && s.thumbnail) first.thumbnail = s.thumbnail;
+      groups.delete(key);
+    }
+  }
+  if (!anyMaster) return;
+  for (const [key, s] of groups) if (s.kind === 'hls' && !s._master && usable(s)) groups.delete(key);
+}
+
 /**
  * @param {object[]} captures  raw MediaEntry captures for one tab
  * @param {object} ctx  { settings, hls: {url: HlsInfo|DashInfo}, mainVideo, renames,
@@ -514,6 +557,7 @@ export function buildSources(captures, ctx) {
     const s = groups.get(key);
     if (c.hint !== true) s._hint = false; // a hint group: every capture is a hint
     s.foundAt = Math.min(s.foundAt, c.foundAt || s.foundAt);
+    s._lastAt = Math.max(s._lastAt || 0, c.foundAt || 0);
     if (!s.thumbnail && c.thumbnail) s.thumbnail = c.thumbnail;
     if (!s.frame && c.frame) s.frame = c.frame;
     if (s.duration == null && typeof c.duration === 'number') s.duration = c.duration;
@@ -565,7 +609,7 @@ export function buildSources(captures, ctx) {
       if (typeof info.duration === 'number') s.duration = info.duration;
       if (info.encrypted) { s.locked = lockOf('encrypted-hls'); continue; }
       if (info.live) s.live = true;
-      if (info.kind === 'master') s.options = hlsOptions(info);
+      if (info.kind === 'master') { s.options = hlsOptions(info); s._master = true; }
       else {
         s.options = [{
           id: hash('o:' + c.url), group: 'av', container: 'MP4', width: null, height: null,
@@ -598,6 +642,7 @@ export function buildSources(captures, ctx) {
   }
 
   for (const s of groups.values()) if (s.live) makeLive(s);
+  mergeLiveHls(groups);
   mergeSameVideoHls(groups);
 
   const all = [];
@@ -610,7 +655,7 @@ export function buildSources(captures, ctx) {
     if (!s.title) s.title = pageTitle || 'Video';
     if (ctx.renames && ctx.renames[s.id]) s.customName = ctx.renames[s.id];
     finish(s, settings);
-    delete s._ciphered; delete s._hint; delete s.key;
+    delete s._ciphered; delete s._hint; delete s.key; delete s._lastAt; delete s._master;
 
     // "N hidden" (reveal) shows the junk-filtered cards and clears the user's
     // hidden list; a card hidden after that hides again.

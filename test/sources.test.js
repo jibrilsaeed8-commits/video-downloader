@@ -641,6 +641,56 @@ test('youtube live: the fmt card is live-only with the HLS qualities', () => {
   assert.ok(s.options.every((o) => o.live === true && o.hlsVariantUrl));
 });
 
+// Twitch: every fetch of the master playlist returns fresh signed variant URLs,
+// and the player re-fetches it (ads, reconnects) with a new query each time.
+const twitchMaster = (q) => `https://usher.tv.test/api/channel/hls/chan.m3u8?p=${q}&sig=s${q}`;
+const twitchInfo = (q) => liveMasterInfo({
+  variants: [
+    { url: `https://weaver.tv.test/v1/playlist/${q}-1080.m3u8`, height: 1080, width: 1920, frameRate: 60, bandwidth: 6_000_000, hasAudio: true, codecs: 'avc1.64002A,mp4a.40.2' },
+    { url: `https://weaver.tv.test/v1/playlist/${q}-720.m3u8`, height: 720, width: 1280, frameRate: 60, bandwidth: 3_000_000, hasAudio: true, codecs: 'avc1.4D401F,mp4a.40.2' },
+    { url: `https://weaver.tv.test/v1/playlist/${q}-audio.m3u8`, bandwidth: 160_000, codecs: 'mp4a.40.2' },
+  ],
+  audioOnly: [],
+});
+const liveMedia = { ok: true, kind: 'media', duration: 12, encrypted: false, live: true, segments: 6 };
+
+test('twitch live: re-fetched masters and the player\'s own playlists make one card', () => {
+  const caps = [
+    cap({ url: twitchMaster(1), kind: 'hls', foundAt: 1 }),
+    cap({ url: 'https://weaver.tv.test/v1/playlist/player-a.m3u8', kind: 'hls', foundAt: 2 }),
+    cap({ url: twitchMaster(2), kind: 'hls', foundAt: 3 }),
+    cap({ url: 'https://weaver.tv.test/v1/playlist/player-b.m3u8', kind: 'hls', foundAt: 4 }),
+    cap({ url: twitchMaster(3), kind: 'hls', foundAt: 5 }),
+  ];
+  const hls = {
+    [twitchMaster(1)]: twitchInfo(1), [twitchMaster(2)]: twitchInfo(2), [twitchMaster(3)]: twitchInfo(3),
+    'https://weaver.tv.test/v1/playlist/player-a.m3u8': liveMedia,
+    'https://weaver.tv.test/v1/playlist/player-b.m3u8': liveMedia,
+  };
+  const { sources } = buildSources(caps, ctx({ hls }));
+  assert.equal(sources.length, 1);
+  const s = sources[0];
+  // The card keeps the first master's identity, so a rename or a recording stays on it.
+  assert.equal(s.id, buildSources([caps[0]], ctx({ hls })).sources[0].id);
+  // Its qualities are the newest master's: older signed URLs may have expired.
+  assert.deepEqual(s.options.map((o) => o.height), [1080, 720]);
+  assert.ok(s.options.every((o) => o.hlsVariantUrl.includes('/3-')));
+});
+
+test('live: a bare playlist with no master in the tab keeps its card', () => {
+  const u = 'https://weaver.tv.test/v1/playlist/only.m3u8';
+  const { sources } = buildSources([cap({ url: u, kind: 'hls' })], ctx({ hls: { [u]: liveMedia } }));
+  assert.equal(sources.length, 1);
+});
+
+test('live masters of two different channels stay two cards', () => {
+  const a = 'https://usher.tv.test/api/channel/hls/one.m3u8?p=1';
+  const b = 'https://usher.tv.test/api/channel/hls/two.m3u8?p=1';
+  const { sources } = buildSources([cap({ url: a, kind: 'hls' }), cap({ url: b, kind: 'hls' })],
+    ctx({ hls: { [a]: twitchInfo('a'), [b]: twitchInfo('b') } }));
+  assert.equal(sources.length, 2);
+});
+
 test('live audio-only stream stays locked with a hint', () => {
   const u = 'https://live.test/radio.m3u8';
   const { sources } = buildSources([cap({ url: u, kind: 'hls' })], ctx({ hls: { [u]: liveMasterInfo({
