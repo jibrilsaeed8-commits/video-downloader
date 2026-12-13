@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseXml, isoDuration, parseMpd } from '../offscreen/mpd-parser.js';
+import { parseXml, isoDuration, parseMpd, mpdSegments, splitRanges } from '../offscreen/mpd-parser.js';
 
 const MPD_URL = 'https://site.test/m/a.mpd?tok=1';
 
@@ -76,4 +76,88 @@ test('parseMpd: ContentProtection means encrypted; type dynamic means live', () 
 test('parseMpd: anything that is not an MPD throws', () => {
   assert.throws(() => parseMpd('{"clips":[]}', MPD_URL), /Not a DASH manifest/);
   assert.throws(() => parseMpd('<html><body>hi</body></html>', MPD_URL), /Not a DASH manifest/);
+});
+
+// --- segment lists ---------------------------------------------------------
+
+const mpd = (periodAttrs, inner, top = '') => `<MPD type="static" ${top}>${'<BaseURL>cdn/</BaseURL>'}` +
+  `<Period ${periodAttrs}><BaseURL>p1/</BaseURL>${inner}</Period></MPD>`;
+
+test('SegmentTemplate $Number%05d$: count from the period length, BaseURL chain kept', () => {
+  const text = mpd('duration="PT7S"', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number%05d$.m4s" duration="2" timescale="1" startNumber="1"/>
+    <Representation id="v720" bandwidth="1" width="1280" height="720"><BaseURL>v720/</BaseURL></Representation>
+  </AdaptationSet>`);
+  const { segments, wholeFile } = mpdSegments(text, MPD_URL, '0/0/0');
+  const b = 'https://site.test/m/cdn/p1/v720/';
+  assert.equal(wholeFile, false);
+  assert.deepEqual(segments.map((s) => s.url), [b + 'v720-init.mp4', b + 'v720-00001.m4s', b + 'v720-00002.m4s', b + 'v720-00003.m4s', b + 'v720-00004.m4s']);
+});
+
+test('SegmentTimeline: $Time$ per piece, r repeats, r=-1 runs to the period end', () => {
+  const text = mpd('duration="PT10S"', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="t-$Time$.m4s" timescale="1000"><SegmentTimeline><S t="0" d="2000" r="2"/><S d="1000" r="-1"/></SegmentTimeline></SegmentTemplate>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`);
+  const times = mpdSegments(text, MPD_URL, '0/0/0').segments.map((s) => Number(/t-(\d+)/.exec(s.url)[1]));
+  assert.deepEqual(times, [0, 2000, 4000, 6000, 7000, 8000, 9000]);
+});
+
+test('a period with no duration uses mediaPresentationDuration; r=-1 stops there', () => {
+  const text = mpd('', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="t-$Time$-$Number$.m4s" timescale="1000" startNumber="5"><SegmentTimeline><S t="0" d="4000" r="-1"/></SegmentTimeline></SegmentTemplate>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`, 'mediaPresentationDuration="PT10S"');
+  const names = mpdSegments(text, MPD_URL, '0/0/0').segments.map((s) => s.url.split('/').pop());
+  assert.deepEqual(names, ['t-0-5.m4s', 't-4000-6.m4s', 't-8000-7.m4s']);
+});
+
+test('a 2-hour manifest with 2 s pieces expands to 3600 pieces quickly', () => {
+  const text = mpd('duration="PT7200S"', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate initialization="init.mp4" media="$Number$.m4s" duration="2"/>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`);
+  const t0 = Date.now();
+  const { segments } = mpdSegments(text, MPD_URL, '0/0/0');
+  assert.ok(Date.now() - t0 < 200);
+  assert.equal(segments.length, 3601);
+  assert.ok(segments[3600].url.endsWith('/3600.m4s'));
+});
+
+test('SegmentList: init and media byte ranges on the BaseURL', () => {
+  const text = mpd('duration="PT4S"', `<AdaptationSet mimeType="audio/mp4">
+    <Representation id="a" bandwidth="1"><BaseURL>file.mp4</BaseURL>
+      <SegmentList><Initialization range="0-799"/><SegmentURL mediaRange="800-1799"/><SegmentURL mediaRange="1800-2799"/></SegmentList>
+    </Representation>
+  </AdaptationSet>`);
+  const { segments } = mpdSegments(text, MPD_URL, '0/0/0');
+  assert.ok(segments.every((s) => s.url === 'https://site.test/m/cdn/p1/file.mp4'));
+  assert.deepEqual(segments.map((s) => s.byteRange), [{ offset: 0, length: 800 }, { offset: 800, length: 1000 }, { offset: 1800, length: 1000 }]);
+});
+
+test('SegmentBase: the whole file, flagged so the caller can split it', () => {
+  const text = mpd('duration="PT4S"', `<AdaptationSet mimeType="video/mp4">
+    <Representation id="v" bandwidth="1"><BaseURL>whole.mp4</BaseURL><SegmentBase indexRange="800-999"><Initialization range="0-799"/></SegmentBase></Representation>
+  </AdaptationSet>`);
+  assert.deepEqual(mpdSegments(text, MPD_URL, '0/0/0'), { wholeFile: true, segments: [{ url: 'https://site.test/m/cdn/p1/whole.mp4' }] });
+});
+
+test('splitRanges covers the file in 4 MB pieces', () => {
+  const r = splitRanges('u', 9 * 2 ** 20);
+  assert.equal(r.length, 3);
+  assert.deepEqual(r[2], { url: 'u', byteRange: { offset: 8 * 2 ** 20, length: 2 ** 20 } });
+  assert.deepEqual(r[0].byteRange, { offset: 0, length: 4 * 2 ** 20 });
+});
+
+test('an unknown quality key throws', () => {
+  assert.throws(() => mpdSegments(TWO_PERIODS, MPD_URL, '0/9/9'), /Unknown DASH quality/);
+  assert.throws(() => mpdSegments(TWO_PERIODS, MPD_URL, '0/0/0'), /Unknown DASH quality/); // not the period used
+});
+
+test('a quality with an init piece but no media pieces throws', () => {
+  const text = mpd('duration="PT4S"', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate initialization="init.mp4" media="$Number$.m4s"/>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`);
+  assert.throws(() => mpdSegments(text, MPD_URL, '0/0/0'), /DASH quality has no segments/);
 });
