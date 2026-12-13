@@ -13,6 +13,8 @@
 //                   masters (360p, 720p - one card) and a <video> MP4 file.
 //   /multiq.html    fetches only m720.m3u8; its inline script names (JSON-
 //                   escaped) m360, m720 and short (5 s): one card, 360 + 720
+//   /dash.html      fetches stream.mpd: MPEG-DASH, 30 s, video 360p + 720p and
+//                   AAC audio (SegmentTemplate + SegmentTimeline, fMP4 pieces)
 //   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
 //   a couple of seconds (time to close the popup / clear the list).
 
@@ -24,7 +26,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v4');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v5');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -83,10 +85,20 @@ function build() {
   fs.writeFileSync(path.join(DIR, 'multiq.html'), `<!doctype html><title>E2E MultiQ</title><p>E2E MultiQ</p>
 <script>var player = {"qualities":[${named}]};
 fetch('m720.m3u8').then(r=>r.text()).finally(()=>{document.title='E2E MultiQ loaded'});</script>`);
+  ff(['-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=550:sample_rate=44100',
+    '-t', '30', '-map', '0:v', '-map', '0:v', '-map', '1:a',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p',
+    '-s:v:0', '640x360', '-b:v:0', '600k', '-s:v:1', '1280x720', '-b:v:1', '1500k', '-c:a', 'aac', '-b:a', '96k',
+    '-f', 'dash', '-seg_duration', '2', '-use_template', '1', '-use_timeline', '1',
+    '-adaptation_sets', 'id=0,streams=v id=1,streams=a', 'stream.mpd']);
+  fs.writeFileSync(path.join(DIR, 'dash.html'), page('E2E Dash', 'stream.mpd'));
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 
-const TYPES = { '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4' };
+const TYPES = {
+  '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4',
+  '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment',
+};
 
 function serve() {
   let flakyHits = 0;

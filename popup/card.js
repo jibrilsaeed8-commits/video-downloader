@@ -141,10 +141,6 @@ export function renderCard(source, view, ctx) {
       h('span', { class: 'grow ok', text: '✓ Downloaded' + (view.finished.sizeBytes ? ' · ' + humanSize(view.finished.sizeBytes) : '') }),
       view.finished.downloadId != null ? h('button', { class: 'link-btn', text: 'Show', onclick: () => a.showFile(view.finished.downloadId) }) : null,
       h('button', { class: 'link-btn', text: 'Again', onclick: () => a.clearFinished(source.id) })));
-  } else if (source.kind === 'dash') {
-    body.appendChild(h('div', { class: 'state-line' },
-      h('span', { class: 'grow', text: 'DASH stream' }),
-      h('button', { class: 'btn', disabled: true, title: 'DASH not supported yet', text: '⤓ Get' })));
   } else if (!source.options.length) {
     body.appendChild(h('div', { class: 'state-line' },
       h('span', { class: 'grow', text: source.probeFailed ? 'Couldn’t read this stream' : 'Checking stream…' })));
