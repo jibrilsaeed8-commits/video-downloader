@@ -11,6 +11,8 @@
 //   /strict.html    like sites whose CDN wants the page's Referer: everything
 //                   under /strict/ answers 412 without it. Two one-quality
 //                   masters (360p, 720p - one card) and a <video> MP4 file.
+//   /multiq.html    fetches only m720.m3u8; its inline script names (JSON-
+//                   escaped) m360, m720 and short (5 s): one card, 360 + 720
 //   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
 //   a couple of seconds (time to close the popup / clear the list).
 
@@ -22,7 +24,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v3');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v4');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -77,6 +79,10 @@ function build() {
 <video src="strict/clip.mp4" preload="metadata" muted></video>
 <script>Promise.all(['strict/m360.m3u8','strict/m720.m3u8'].map(u=>fetch(u).then(r=>r.text())))
 .finally(()=>{document.title='E2E Strict loaded'});</script>`);
+  const named = ['m360', 'm720', 'short'].map((n) => `"http:\\/\\/127.0.0.1:${PORT}\\/${n}.m3u8"`).join(',');
+  fs.writeFileSync(path.join(DIR, 'multiq.html'), `<!doctype html><title>E2E MultiQ</title><p>E2E MultiQ</p>
+<script>var player = {"qualities":[${named}]};
+fetch('m720.m3u8').then(r=>r.text()).finally(()=>{document.title='E2E MultiQ loaded'});</script>`);
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 

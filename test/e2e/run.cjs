@@ -324,6 +324,26 @@ function streams(file) {
       await popup.close();
       await strict.page.close();
     });
+    await check('11. qualities named in the page script join the stream card', async () => {
+      const mq = await openPage('multiq.html');
+      const popup = await openPopup(mq.tabId);
+      const hlsCard = '.card:has(.badge.hls)';
+      await popup.waitForSelector(hlsCard + ' .split .main', { timeout: 15000 });
+      let rows = '';
+      await waitFor(async () => {
+        await popup.click(hlsCard + ' .select');
+        rows = await popup.$$eval('.pop[role=listbox] .item', (els) => els.map((e) => e.textContent).join(' | '));
+        await popup.keyboard.press('Escape');
+        return /360/.test(rows) && /720/.test(rows);
+      }, 15000, 'listbox with 360 and 720').catch((e) => { throw new Error(e.message + ', last rows: ' + rows); });
+      await popup.waitForTimeout(2000); // the 5 s hint is probed too: it must not become a card
+      const cards = (await popup.$$('.card')).length;
+      expect(cards === 1, 'expected one card, got ' + cards);
+      const hidden = await popup.$eval('#hidden-link', (l) => (l.hidden ? '' : l.textContent));
+      expect(hidden === '', 'hints must not count as hidden: ' + hidden);
+      await popup.close();
+      await mq.page.close();
+    });
   } finally {
     await ctx.close();
     server.close();
