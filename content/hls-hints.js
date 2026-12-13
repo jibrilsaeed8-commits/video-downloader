@@ -8,9 +8,14 @@
   /** Only this much script text is read, so huge inline JSON can't stall a page. */
   const MAX_SCAN_CHARS = 2_000_000;
 
-  // Absolute http(s) URL whose path ends in .m3u8 (the next character is not a
-  // path character), with an optional query.
-  const M3U8_URL = /https?:\/\/[^\s"'<>\\]+?\.m3u8(?![\w.\-/%~+=@:])(?:\?[^\s"'<>\\]*)?/gi;
+  // Runs of characters that can be part of a URL (quotes, whitespace, angle
+  // brackets and backslashes end one). Inside a run that mentions .m3u8, scan
+  // tokens left to right: a scheme starts a URL (the latest one wins, so
+  // "a.mp4,https://b/x.m3u8" gives the second URL), and a path ending in .m3u8
+  // (the next character is not a path character, optional query) ends it.
+  // One pass over the text: no backtracking on long runs.
+  const RUN = /[^\s"'<>\\]+/g;
+  const TOKEN = /https?:\/\/|\.m3u8(?![\w.\-/%~+=@:])(?:\?[^,]*)?/gi;
 
   /**
    * @param {string} text  script text
@@ -24,10 +29,21 @@
       .replace(/\\u0026/gi, '&')        // JSON-escaped ampersands
       .replace(/&amp;/gi, '&');         // HTML-escaped ampersands
     const found = [];
-    M3U8_URL.lastIndex = 0;
-    let m;
-    while (found.length < max && (m = M3U8_URL.exec(plain))) {
-      if (!found.includes(m[0])) found.push(m[0]);
+    RUN.lastIndex = 0;
+    let run;
+    while (found.length < max && (run = RUN.exec(plain))) {
+      const r = run[0];
+      if (!/\.m3u8/i.test(r)) continue;
+      TOKEN.lastIndex = 0;
+      let start = -1;
+      let t;
+      while (found.length < max && (t = TOKEN.exec(r))) {
+        if (t[0].charAt(0) !== '.') { start = t.index; continue; }
+        if (start < 0) continue;
+        const url = r.slice(start, t.index + t[0].length);
+        start = -1;
+        if (!found.includes(url)) found.push(url);
+      }
     }
     return found;
   }

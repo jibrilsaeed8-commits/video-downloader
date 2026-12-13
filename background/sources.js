@@ -318,7 +318,12 @@ function mergeSameVideoHls(groups) {
     && s.options.length > 0 && typeof s.duration === 'number';
   const sameLength = (s) => primaries.find((p) => Math.abs(p.duration - s.duration) <= SAME_VIDEO_SECONDS);
   const fold = (into, s) => {
-    for (const o of s.options) if (!into.options.some((x) => x.id === o.id)) into.options.push(o);
+    for (const o of s.options) {
+      const i = into.options.findIndex((x) => x.id === o.id);
+      if (i < 0) into.options.push(o);
+      // Same playlist: a master's row knows its height, a bare media playlist's doesn't.
+      else if (!into.options[i].height && o.height) into.options[i] = o;
+    }
     for (const u of s.urls) if (!into.urls.includes(u)) into.urls.push(u);
     if (!into.thumbnail && s.thumbnail) into.thumbnail = s.thumbnail;
     into.foundAt = Math.min(into.foundAt, s.foundAt);

@@ -34,3 +34,16 @@ test('at most 20 URLs; text past the scan cap is not read', () => {
 test('a URL that only contains .m3u8 mid-path is not a playlist', () => {
   assert.deepEqual([...find('"https://cdn.test/a.m3u8x/b.mp4" "https://cdn.test/list.m3u8.html"')], []);
 });
+
+test('a long unquoted run of URLs with no playlist is scanned in linear time', () => {
+  const text = 'https://a.b/'.repeat(35_000) + ' "https://cdn.test/x.m3u8"'; // ~420 KB run, no separators
+  const t0 = Date.now();
+  const found = [...find(text)];
+  const ms = Date.now() - t0;
+  assert.deepEqual(found, ['https://cdn.test/x.m3u8']);
+  assert.ok(ms < 500, 'scan took ' + ms + ' ms');
+});
+
+test('in a run of joined URLs, the playlist starts at its own scheme', () => {
+  assert.deepEqual([...find('"https://a.test/x.mp4,https://b.test/y.m3u8"')], ['https://b.test/y.m3u8']);
+});

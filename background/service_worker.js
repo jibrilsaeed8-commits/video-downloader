@@ -21,6 +21,7 @@ import {
   mergeCapture,
 } from './media-utils.js';
 import { buildSources, effectiveFilename, frameTarget } from './sources.js';
+import { contentScriptFiles } from './content-scripts.js';
 import { probeHls } from './hls-probe.js';
 import { createQueue, usesOffscreen } from './downloads.js';
 import { createHub } from './ui-hub.js';
@@ -570,7 +571,7 @@ async function forceDetect(tabId) {
       // No content script in this frame (opened before the extension
       // loaded, or a frame we couldn't reach): inject it, which scans.
       await chrome.scripting.executeScript({
-        target: { tabId, frameIds: [f.frameId] }, files: ['content/content.js'],
+        target: { tabId, frameIds: [f.frameId] }, files: contentScriptFiles(chrome.runtime.getManifest()),
       }).catch(() => {});
     }
   }));

@@ -436,3 +436,17 @@ test('a hinted media playlist of a hint master adds no extra row', () => {
   assert.equal(sources.length, 1);
   assert.deepEqual(sources[0].options.filter(notMp3).map((o) => o.height).sort((a, b) => a - b), [480, 720]);
 });
+
+test('a hint master labels the real media playlist it shares a URL with; default stays the playing quality', () => {
+  const h720 = 'https://cdn.test/720/master.m3u8', h360 = 'https://cdn.test/360/master.m3u8';
+  const media = 'https://cdn.test/720/index.m3u8'; // loaded by the player; the 720 master's variant
+  const { sources } = buildSources([cap({ url: media, kind: 'hls' }), hintCap(h720), hintCap(h360)],
+    ctx({ hls: {
+      [media]: { ok: true, kind: 'media', duration: 840, encrypted: false, live: false, segments: 84 },
+      [h720]: qMaster('720', 720, 2_500_000), [h360]: qMaster('360', 360, 900_000),
+    } }));
+  assert.equal(sources.length, 1);
+  const s = sources[0];
+  assert.deepEqual(s.options.filter(notMp3).map((o) => o.height).sort((a, b) => a - b), [360, 720]);
+  assert.equal(s.options.find((o) => o.id === s.defaultOption).height, 720);
+});
