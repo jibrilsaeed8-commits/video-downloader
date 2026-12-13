@@ -1,0 +1,305 @@
+/**
+ * mpd-parser.js — a small MPEG-DASH manifest (.mpd) reader with no DOM, so it
+ * runs in the service worker (no DOMParser there), the offscreen document and
+ * node tests alike. It reads only what the extension needs: the qualities of
+ * the longest period, their base URLs and segment layouts, and the DRM / live
+ * flags.
+ */
+
+// =============================================================================
+// XML
+// =============================================================================
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function decode(s) {
+  if (s.indexOf('&') < 0) return s;
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+    }
+    const v = ENTITIES[e.toLowerCase()];
+    return v === undefined ? m : v;
+  });
+}
+
+/** `mpd:Period` → `Period`. */
+const localName = (n) => n.slice(n.indexOf(':') + 1);
+
+const ATTR = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+/**
+ * A forgiving XML tokenizer: elements, attributes, text. Prefixes are dropped
+ * from element and attribute names; `<?…?>`, comments and `<!DOCTYPE>` are
+ * skipped; CDATA is text.
+ * @param {string} text
+ * @returns {{name: string, attrs: object, children: object[], text: string}} a `#root` node
+ */
+export function parseXml(text) {
+  const root = { name: '#root', attrs: {}, children: [], text: '' };
+  const stack = [root];
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const top = stack[stack.length - 1];
+    const lt = text.indexOf('<', i);
+    if (lt < 0) { top.text += decode(text.slice(i)); break; }
+    if (lt > i) top.text += decode(text.slice(i, lt));
+    if (text.startsWith('<!--', lt)) {
+      const e = text.indexOf('-->', lt + 4);
+      i = e < 0 ? n : e + 3;
+      continue;
+    }
+    if (text.startsWith('<![CDATA[', lt)) {
+      const e = text.indexOf(']]>', lt + 9);
+      top.text += text.slice(lt + 9, e < 0 ? n : e);
+      i = e < 0 ? n : e + 3;
+      continue;
+    }
+    const c1 = text[lt + 1];
+    if (c1 === '?' || c1 === '!') {
+      const e = text.indexOf('>', lt + 2);
+      i = e < 0 ? n : e + 1;
+      continue;
+    }
+    if (c1 === '/') {
+      const e = text.indexOf('>', lt + 2);
+      const name = localName(text.slice(lt + 2, e < 0 ? n : e).trim());
+      for (let k = stack.length - 1; k > 0; k--) {
+        if (stack[k].name === name) { stack.length = k; break; }
+      }
+      i = e < 0 ? n : e + 1;
+      continue;
+    }
+    // Start tag: find its '>' outside quoted attribute values.
+    let j = lt + 1;
+    let quote = null;
+    for (; j < n; j++) {
+      const c = text[j];
+      if (quote) { if (c === quote) quote = null; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '>') break;
+    }
+    let body = text.slice(lt + 1, j);
+    const selfClosing = body.endsWith('/');
+    if (selfClosing) body = body.slice(0, -1);
+    const m = /^\s*([^\s/>]+)/.exec(body);
+    i = j + 1;
+    if (!m) continue;
+    const node = { name: localName(m[1]), attrs: {}, children: [], text: '' };
+    const rest = body.slice(m[0].length);
+    ATTR.lastIndex = 0;
+    let a;
+    while ((a = ATTR.exec(rest))) node.attrs[localName(a[1])] = decode(a[2] !== undefined ? a[2] : a[3]);
+    top.children.push(node);
+    if (!selfClosing) stack.push(node);
+  }
+  return root;
+}
+
+const child = (node, name) => (node && node.children.find((c) => c.name === name)) || null;
+const kids = (node, name) => (node ? node.children.filter((c) => c.name === name) : []);
+
+function hasDescendant(node, name) {
+  for (const c of node.children) if (c.name === name || hasDescendant(c, name)) return true;
+  return false;
+}
+
+// =============================================================================
+// Values
+// =============================================================================
+
+const ISO = /^\s*P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?\s*$/;
+
+/**
+ * Seconds from an ISO 8601 duration (`PT1H2M3.5S`, `P1DT1S`); null if not one.
+ * @param {string} s
+ * @returns {number|null}
+ */
+export function isoDuration(s) {
+  if (typeof s !== 'string') return null;
+  const m = ISO.exec(s);
+  if (!m) return null;
+  const [y, mo, d, h, mi, sec] = m.slice(1).map((v) => (v ? parseFloat(v) : 0));
+  return y * 365 * 86400 + mo * 30 * 86400 + d * 86400 + h * 3600 + mi * 60 + sec;
+}
+
+function num(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** `30000/1001` → 29.97, `25` → 25. */
+function frameRateOf(v) {
+  if (!v) return null;
+  const [a, b] = String(v).split('/');
+  const r = b ? Number(a) / Number(b) : Number(a);
+  return Number.isFinite(r) && r > 0 ? Math.round(r * 100) / 100 : null;
+}
+
+function resolve(url, base) {
+  try { return new URL(url, base).href; } catch { return null; }
+}
+
+function hostOf(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : null;
+  } catch { return null; }
+}
+
+/** The node's own `BaseURL` resolved against the parent's base, else the parent's base. */
+function baseOf(node, parentBase) {
+  const b = child(node, 'BaseURL');
+  const t = b && b.text.trim();
+  return (t && resolve(t, parentBase)) || parentBase;
+}
+
+const AUDIO_CODECS = /^(mp4a|opus|vorbis|ac-3|ec-3|flac|mp3|dtsc|alac)/i;
+const VIDEO_CODECS = /^(avc|hvc|hev|vp0|vp8|vp9|av01|mp4v|dvh)/i;
+
+function trackType(contentType, mimeType, codecs) {
+  if (contentType === 'video' || contentType === 'audio') return contentType;
+  if (contentType) return null; // text, image…
+  if (mimeType) {
+    if (mimeType.startsWith('video/')) return 'video';
+    if (mimeType.startsWith('audio/')) return 'audio';
+    return null;
+  }
+  if (codecs && VIDEO_CODECS.test(codecs)) return 'video';
+  if (codecs && AUDIO_CODECS.test(codecs)) return 'audio';
+  return null;
+}
+
+function familyOf(mimeType) {
+  if (/^(video|audio)\/mp4$/i.test(mimeType || '')) return 'mp4';
+  if (/^(video|audio)\/webm$/i.test(mimeType || '')) return 'webm';
+  return null;
+}
+
+// =============================================================================
+// Manifest
+// =============================================================================
+
+function mpdRoot(text) {
+  const mpd = typeof text === 'string' ? child(parseXml(text), 'MPD') : null;
+  if (!mpd) throw new Error('Not a DASH manifest');
+  return mpd;
+}
+
+/** Each period's length in seconds (null if unknown). */
+function periodDurations(mpd, periods) {
+  const total = isoDuration(mpd.attrs.mediaPresentationDuration);
+  return periods.map((p, i) => {
+    const own = isoDuration(p.attrs.duration);
+    if (own != null) return own;
+    const start = isoDuration(p.attrs.start) || 0;
+    const next = periods[i + 1] && isoDuration(periods[i + 1].attrs.start);
+    if (next != null) return next - start;
+    return total != null ? total - start : null;
+  });
+}
+
+/** The period used: the longest (short ones are usually ads or idents). */
+function choosePeriod(mpd) {
+  const periods = kids(mpd, 'Period');
+  if (!periods.length) throw new Error('DASH manifest has no periods');
+  const durations = periodDurations(mpd, periods);
+  let index = 0;
+  durations.forEach((d, i) => { if ((d || 0) > (durations[index] || 0)) index = i; });
+  return { period: periods[index], index, duration: durations[index] };
+}
+
+/** Context shared by the readers: the chosen period's nodes and bases. */
+function manifest(text, mpdUrl) {
+  const mpd = mpdRoot(text);
+  const { period, index, duration } = choosePeriod(mpd);
+  const mpdBase = baseOf(mpd, mpdUrl);
+  const periodBase = baseOf(period, mpdBase);
+  return {
+    mpd, period, periodIndex: index,
+    duration: duration != null ? duration : isoDuration(mpd.attrs.mediaPresentationDuration),
+    periodBase,
+  };
+}
+
+/** Every Representation of the chosen period, with its inherited attributes. */
+function representations(m) {
+  const out = [];
+  kids(m.period, 'AdaptationSet').forEach((set, a) => {
+    const setBase = baseOf(set, m.periodBase);
+    kids(set, 'Representation').forEach((rep, r) => {
+      const attr = (k) => (rep.attrs[k] !== undefined ? rep.attrs[k] : set.attrs[k]);
+      out.push({ set, rep, a, r, attr, base: baseOf(rep, setBase) });
+    });
+  });
+  return out;
+}
+
+/** The segment-info element of a kind for a representation: Representation, else set, else period. */
+function segmentNodes(m, x, name) {
+  return [child(x.rep, name), child(x.set, name), child(m.period, name)].filter(Boolean);
+}
+
+function repHosts(m, x) {
+  const hosts = new Set();
+  const h = hostOf(x.base);
+  if (h) hosts.add(h);
+  for (const t of segmentNodes(m, x, 'SegmentTemplate')) {
+    for (const k of ['media', 'initialization']) {
+      const u = t.attrs[k] && resolve(t.attrs[k].replace(/\$[^$]*\$/g, '0'), x.base);
+      const th = u && hostOf(u);
+      if (th) hosts.add(th);
+    }
+  }
+  return [...hosts];
+}
+
+/**
+ * @param {string} text  the .mpd document
+ * @param {string} mpdUrl
+ * @returns {{live: boolean, encrypted: boolean, duration: number|null, periodIndex: number,
+ *   video: object[], audio: object[], hosts: string[]}}
+ */
+export function parseMpd(text, mpdUrl) {
+  const m = manifest(text, mpdUrl);
+  const video = [];
+  const audio = [];
+  const hosts = new Set();
+  for (const x of representations(m)) {
+    const mimeType = x.attr('mimeType') || null;
+    const codecs = x.attr('codecs') || null;
+    const type = trackType(x.attr('contentType'), mimeType, codecs);
+    if (!type) continue;
+    const role = child(x.rep, 'Role') || child(x.set, 'Role');
+    const label = child(x.rep, 'Label') || child(x.set, 'Label');
+    const rep = {
+      key: `${m.periodIndex}/${x.a}/${x.r}`,
+      id: x.rep.attrs.id || null,
+      bandwidth: num(x.rep.attrs.bandwidth),
+      width: num(x.attr('width')),
+      height: num(x.attr('height')),
+      frameRate: frameRateOf(x.attr('frameRate')),
+      codecs,
+      mimeType,
+      family: familyOf(mimeType),
+      lang: x.attr('lang') || null,
+      role: role ? role.attrs.value || null : null,
+      label: (label && label.text.trim()) || x.attr('label') || null,
+      setIndex: x.a,
+    };
+    for (const h of repHosts(m, x)) hosts.add(h);
+    (type === 'video' ? video : audio).push(rep);
+  }
+  return {
+    live: m.mpd.attrs.type === 'dynamic',
+    encrypted: hasDescendant(m.period, 'ContentProtection') || kids(m.mpd, 'ContentProtection').length > 0,
+    duration: m.duration,
+    periodIndex: m.periodIndex,
+    video,
+    audio,
+    hosts: [...hosts],
+  };
+}
