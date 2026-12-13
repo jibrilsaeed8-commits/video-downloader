@@ -10,12 +10,13 @@ test('refererOf: page origin + "/" for http(s) pages, else null', () => {
   assert.equal(refererOf('not a url'), null);
 });
 
-test('refererRule: sets Referer only on non-tab requests to that host', () => {
-  assert.deepEqual(refererRule(7, 'cdn.example.net', 'https://www.example.com/'), {
+test('refererRule: sets Referer only on the extension\'s own non-tab requests to that host', () => {
+  assert.deepEqual(refererRule(7, 'cdn.example.net', 'https://www.example.com/', 'extid'), {
     id: 7,
     priority: 1,
     action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: 'https://www.example.com/' }] },
-    condition: { requestDomains: ['cdn.example.net'], tabIds: [-1] },
+    // Not a web page's own service worker: only requests this extension starts.
+    condition: { requestDomains: ['cdn.example.net'], tabIds: [-1], initiatorDomains: ['extid'] },
   });
 });
 
@@ -74,4 +75,18 @@ test('ensure: keeps at most MAX_RULES, dropping the oldest', async () => {
   assert.equal(dnr.rules().length, MAX_RULES);
   assert.ok(!dnr.rules().some((r) => r.condition.requestDomains[0] === 'h0.cdn.test'));
   assert.ok(dnr.rules().some((r) => r.condition.requestDomains[0] === `h${MAX_RULES + 4}.cdn.test`));
+});
+
+test('ensure: a host a running download uses keeps its Referer until the download ends', async () => {
+  const dnr = fakeDnr();
+  const busy = new Set();
+  const refs = createRefererRules(dnr.api, { isBusy: async (host) => busy.has(host) });
+  await refs.ensure('https://cdn.example.net/a.m3u8', 'https://site-a.example/v');
+  busy.add('cdn.example.net');
+  // Another tab captures the same CDN for another site mid-download: no switch.
+  await refs.ensure('https://cdn.example.net/b.m3u8', 'https://site-b.example/v');
+  assert.equal(dnr.rules()[0].action.requestHeaders[0].value, 'https://site-a.example/');
+  busy.clear();
+  await refs.ensure('https://cdn.example.net/b.m3u8', 'https://site-b.example/v');
+  assert.equal(dnr.rules()[0].action.requestHeaders[0].value, 'https://site-b.example/');
 });

@@ -6,9 +6,11 @@
  *
  * So for every media host we capture, a declarativeNetRequest session rule
  * sets Referer to the page's origin — the same value a browser sends for a
- * cross-origin request. `tabIds: [-1]` limits it to requests that don't come
- * from a tab (service worker, offscreen document, downloads): the user's
- * normal browsing is never touched.
+ * cross-origin request. The rule only matches requests the extension itself
+ * starts (`initiatorDomains`: its id) outside any tab: the user's browsing,
+ * and web pages' own service workers, are never touched. chrome.downloads
+ * requests don't get it either way; a refused direct download falls back to
+ * the offscreen fetch, which does.
  */
 
 /** Session rules kept at most; oldest dropped first. */
@@ -33,21 +35,25 @@ function hostOf(url) {
   }
 }
 
-/** The DNR rule for one media host. */
-export function refererRule(id, host, referer) {
+/** The DNR rule for one media host. `extensionId` is chrome.runtime.id. */
+export function refererRule(id, host, referer, extensionId = globalThis.chrome && chrome.runtime && chrome.runtime.id) {
   return {
     id,
     priority: 1,
     action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: referer }] },
-    condition: { requestDomains: [host], tabIds: [-1] },
+    condition: { requestDomains: [host], tabIds: [-1], ...(extensionId ? { initiatorDomains: [extensionId] } : {}) },
   };
 }
 
 /**
  * @param {{getSessionRules: Function, updateSessionRules: Function}} dnr
  *        chrome.declarativeNetRequest (or a fake)
+ * @param {{isBusy?: (host: string) => Promise<boolean>|boolean}} [o]
+ *        isBusy: a running download uses this host. Its rule is then kept: a
+ *        rule is one per host, and switching its Referer mid-download can get
+ *        the rest of the pieces refused.
  */
-export function createRefererRules(dnr) {
+export function createRefererRules(dnr, o = {}) {
   let chain = Promise.resolve();
 
   async function apply(mediaUrl, pageUrl) {
@@ -59,6 +65,7 @@ export function createRefererRules(dnr) {
       r.condition && Array.isArray(r.condition.requestDomains));
     const existing = mine.find((r) => r.condition.requestDomains[0] === host);
     if (existing && existing.action.requestHeaders[0].value === referer) return;
+    if (existing && o.isBusy && await o.isBusy(host)) return;
 
     const removeRuleIds = existing ? [existing.id] : [];
     if (!existing && mine.length >= MAX_RULES) {

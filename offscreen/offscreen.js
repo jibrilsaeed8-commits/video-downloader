@@ -28,6 +28,7 @@
 import { parseM3U8 } from './m3u8-parser.js';
 import { fetchMediaPlaylist, downloadSegments, isAbort, fetchBytes } from './hls-downloader.js';
 import { mpdSegments, splitRanges } from './mpd-parser.js';
+import { isFromServiceWorker } from './sender-check.js';
 import { outputFor } from './job-output.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { grabFrame } from './thumbnail.js';
@@ -39,7 +40,10 @@ const activeDownloads = new Map();
 /** @type {Map<string, {ctrl: AbortController, rec: {stop(): void}}>} live recordings */
 const recordings = new Map();
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+const SW_URL = chrome.runtime.getURL('background/service_worker.js');
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!isFromServiceWorker(sender, SW_URL, chrome.runtime.id)) return false;
   const { type } = message;
 
   if (type === 'hls.probe') {

@@ -176,7 +176,18 @@ function persistCaptures(tabId) {
 
 // CDNs that refuse requests without the site's Referer (HTTP 412/403) get
 // it on the extension's own requests; see referer.js.
-const referers = createRefererRules(chrome.declarativeNetRequest);
+// A host a running download uses keeps its rule until the download ends.
+const referers = createRefererRules(chrome.declarativeNetRequest, {
+  isBusy: async (host) => (await queue.listActive()).some((job) => jobHosts(job).includes(host)),
+});
+
+/** Hosts a job fetches from (its file, playlists or manifest). */
+function jobHosts(job) {
+  const o = job.option || {};
+  return [o.url, o.hlsVariantUrl, o.hlsAudioUrl, o.dashUrl].filter(Boolean).map((u) => {
+    try { return new URL(u).hostname; } catch { return null; }
+  });
+}
 
 function addCapture(tabId, entry) {
   if (reachesPrivate(entry)) return; // never request the local network for a public page
@@ -701,7 +712,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // --- from content scripts ---
   if (type === 'addCapture') {
     // A content script always speaks for its own tab; only the extension's own pages may name one.
-    const tabId = sender.tab ? sender.tab.id : message.tabId;
+    const ownPage = (sender.url || '').startsWith(chrome.runtime.getURL(''));
+    const tabId = ownPage && message.tabId != null ? message.tabId : sender.tab?.id;
     const partial = message.entry || {};
     if (tabId == null || typeof partial.url !== 'string' || !partial.url) {
       sendResponse({ ok: false, error: 'tabId and url required' });
