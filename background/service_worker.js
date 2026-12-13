@@ -41,7 +41,7 @@ const OFFSCREEN_GRACE_MS = 30_000;
 
 /** Optional capture fields content scripts may send (card metadata). */
 const CARD_FIELDS = ['videoId', 'title', 'thumbnail', 'duration', 'width', 'height',
-  'bitrateKbps', 'container', 'group', 'ciphered'];
+  'bitrateKbps', 'container', 'group', 'ciphered', 'hint'];
 
 // =============================================================================
 // State (restored from storage.session on start)

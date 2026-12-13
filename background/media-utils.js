@@ -126,6 +126,7 @@ export function upgradedKind(existing, incoming) {
 /**
  * Merge a re-sent capture into the stored one: fill fields that are still
  * null/undefined, keep existing values, and upgrade `kind` if more specific.
+ * `hint` is kept only when both reports are hints.
  * @returns {object} a new object
  */
 export function mergeCapture(existing, incoming) {
@@ -134,6 +135,10 @@ export function mergeCapture(existing, incoming) {
     if (k === 'kind' || k === 'id') continue;
     if ((out[k] === null || out[k] === undefined) && v !== null && v !== undefined) out[k] = v;
   }
+  // A hint (URL found in a page script) stays a hint only while every report
+  // of the URL was one: a real report (network / DOM) clears it.
+  if (existing.hint === true && incoming.hint === true) out.hint = true;
+  else delete out.hint;
   const kind = upgradedKind(existing, incoming);
   if (kind) out.kind = kind;
   return out;

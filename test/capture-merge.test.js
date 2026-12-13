@@ -34,3 +34,13 @@ test('returns a new object; inputs untouched', () => {
   assert.notEqual(m, a);
   assert.equal(a.duration, null);
 });
+
+test('mergeCapture: hint survives only while every report is a hint', async () => {
+  const { mergeCapture } = await import('../background/media-utils.js');
+  const u = 'https://cdn.test/720/master.m3u8';
+  const hint = { url: u, kind: 'hls', source: 'script', hint: true };
+  const real = { url: u, kind: 'hls', source: 'network' };
+  assert.equal(mergeCapture(hint, { ...hint }).hint, true);
+  assert.equal('hint' in mergeCapture(hint, real), false);
+  assert.equal('hint' in mergeCapture(real, hint), false);
+});
