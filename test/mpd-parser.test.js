@@ -161,3 +161,43 @@ test('a quality with an init piece but no media pieces throws', () => {
   </AdaptationSet>`);
   assert.throws(() => mpdSegments(text, MPD_URL, '0/0/0'), /DASH quality has no segments/);
 });
+
+// --- review fixes -----------------------------------------------------------
+
+test('a long unquoted or unclosed attribute run is read in linear time', () => {
+  const junk = '<MPD type="static"><Period><AdaptationSet src=' + 'a'.repeat(200000) + '><Representation id="v"/></AdaptationSet></Period></MPD>';
+  const unclosed = '<MPD type="static" mediaPresentationDuration="PT10S' + 'x'.repeat(200000);
+  for (const text of [junk, unclosed]) {
+    const t0 = Date.now();
+    try { parseMpd(text, MPD_URL); } catch { /* not a usable manifest: fine */ }
+    assert.ok(Date.now() - t0 < 300, 'took ' + (Date.now() - t0) + ' ms');
+  }
+});
+
+test('SegmentTimeline r=-1 counts from presentationTimeOffset', () => {
+  const text = mpd('duration="PT10S"', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="t-$Time$.m4s" timescale="10" presentationTimeOffset="100000"><SegmentTimeline><S t="100000" d="20" r="1"/><S d="20" r="-1"/></SegmentTimeline></SegmentTemplate>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`);
+  const times = mpdSegments(text, MPD_URL, '0/0/0').segments.map((s) => Number(/t-(\d+)/.exec(s.url)[1]));
+  assert.deepEqual(times, [100000, 100020, 100040, 100060, 100080]);
+});
+
+test('a period with no @start starts where the previous one ends', () => {
+  const text = `<MPD type="static" mediaPresentationDuration="PT100S">
+    <Period id="ad" duration="PT30S"><AdaptationSet mimeType="video/mp4"><Representation id="ad" bandwidth="1"/></AdaptationSet></Period>
+    <Period id="main"><AdaptationSet mimeType="video/mp4"><SegmentTemplate media="$Number$.m4s" duration="2"/><Representation id="v" bandwidth="1"/></AdaptationSet></Period>
+  </MPD>`;
+  const info = parseMpd(text, MPD_URL);
+  assert.equal(info.periodIndex, 1);
+  assert.equal(info.duration, 70);
+  assert.equal(mpdSegments(text, MPD_URL, '1/0/0').segments.length, 35);
+});
+
+test('SegmentTemplate @endNumber caps the piece count', () => {
+  const text = mpd('duration="PT10S"', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="$Number$.m4s" duration="2" startNumber="1" endNumber="3"/>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`);
+  assert.deepEqual(mpdSegments(text, MPD_URL, '0/0/0').segments.map((s) => s.url.split('/').pop()), ['1.m4s', '2.m4s', '3.m4s']);
+});

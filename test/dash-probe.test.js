@@ -33,3 +33,8 @@ test('probeDash: JSON, HTML, HTTP errors and network errors are {ok:false}', asy
   assert.deepEqual(await probeDash(URL_, fake(MPD, false, 404)), { ok: false });
   assert.deepEqual(await probeDash(URL_, async () => { throw new Error('offline'); }), { ok: false });
 });
+
+test('probeDash: a body with no <MPD, or over 10 MB, is {ok:false} without parsing', async () => {
+  assert.deepEqual(await probeDash(URL_, fake('<html>' + '</div>'.repeat(100000) + '</html>')), { ok: false });
+  assert.deepEqual(await probeDash(URL_, fake(MPD + ' '.repeat(10 * 1024 * 1024))), { ok: false });
+});

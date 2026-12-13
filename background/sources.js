@@ -158,7 +158,8 @@ export function effectiveFilename(source, option, mode) {
   if (option && option.container === 'MP3') ext = '.mp3';
   else if (mode === 'audio') {
     // HLS audio is remuxed to .m4a; a direct audio file keeps its container.
-    ext = source.kind !== 'hls' && option && option.container === 'WEBM' ? '.webm' : '.m4a';
+    const c = source.kind !== 'hls' && option && option.container;
+    ext = c === 'WEBM' ? '.webm' : c === 'MKV' && source.kind === 'dash' ? '.mka' : '.m4a';
   }
   else if (source.kind === 'hls') ext = '.mp4';
   else ext = EXT_BY_CONTAINER[(option && option.container) || 'MP4'] || '.mp4';
@@ -307,8 +308,10 @@ function dashOptions(url, info, language) {
   for (const set of sets) {
     const a = pickDashAudio(set, 'mp4');
     if (!a) continue;
+    // ffmpeg's .m4a muxer refuses E-AC-3: that audio alone goes into Matroska.
+    const eac3 = /^ec-3/i.test(a.codecs || '');
     opts.push(option({
-      group: 'audio', container: dashContainer(null, dashFamily(a, 'audio')),
+      group: 'audio', container: eac3 ? 'MKV' : dashContainer(null, dashFamily(a, 'audio')),
       name: a.label || a.lang || null, codecs: a.codecs,
     }, null, a));
   }

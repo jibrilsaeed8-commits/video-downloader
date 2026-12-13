@@ -21,3 +21,7 @@ test('DASH output follows the row container, without the filter', () => {
   assert.deepEqual(out({ dash: true, audioOnly: true, container: 'M4A' }), { file: 'j1_out.m4a', type: 'audio/mp4', adtsToAsc: false });
   assert.deepEqual(out({ dash: true, audioOnly: true, container: 'WEBM' }), { file: 'j1_out.webm', type: 'audio/webm', adtsToAsc: false });
 });
+
+test('DASH audio-only Matroska output is .mka', () => {
+  assert.deepEqual(out({ dash: true, audioOnly: true, container: 'MKV' }), { file: 'j1_out.mka', type: 'audio/x-matroska', adtsToAsc: false });
+});

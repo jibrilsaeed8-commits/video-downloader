@@ -12,9 +12,9 @@ export function outputFor({ tag, audioOnly, mp3, container, dash }) {
   const adtsToAsc = !dash && !mp3;
   if (mp3) return { file: tag + '_out.mp3', type: 'audio/mpeg', adtsToAsc };
   if (audioOnly) {
-    return container === 'WEBM'
-      ? { file: tag + '_out.webm', type: 'audio/webm', adtsToAsc }
-      : { file: tag + '_out.m4a', type: 'audio/mp4', adtsToAsc };
+    if (container === 'WEBM') return { file: tag + '_out.webm', type: 'audio/webm', adtsToAsc };
+    if (container === 'MKV') return { file: tag + '_out.mka', type: 'audio/x-matroska', adtsToAsc };
+    return { file: tag + '_out.m4a', type: 'audio/mp4', adtsToAsc };
   }
   if (container === 'WEBM') return { file: tag + '_out.webm', type: 'video/webm', adtsToAsc };
   if (container === 'MKV') return { file: tag + '_out.mkv', type: 'video/x-matroska', adtsToAsc };

@@ -27,7 +27,38 @@ function decode(s) {
 /** `mpd:Period` → `Period`. */
 const localName = (n) => n.slice(n.indexOf(':') + 1);
 
-const ATTR = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const isSpace = (c) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f';
+
+/**
+ * Attributes of a start tag, one pass (a regex here backtracks badly on long
+ * unquoted or unclosed values). Unquoted values run to the next space.
+ */
+function readAttrs(rest, attrs) {
+  const n = rest.length;
+  let i = 0;
+  while (i < n) {
+    while (i < n && isSpace(rest[i])) i++;
+    const nameStart = i;
+    while (i < n && !isSpace(rest[i]) && rest[i] !== '=') i++;
+    const name = rest.slice(nameStart, i);
+    while (i < n && isSpace(rest[i])) i++;
+    if (rest[i] !== '=') continue; // a name with no value
+    i++;
+    while (i < n && isSpace(rest[i])) i++;
+    let value;
+    const q = rest[i];
+    if (q === '"' || q === "'") {
+      const e = rest.indexOf(q, i + 1);
+      value = rest.slice(i + 1, e < 0 ? n : e);
+      i = e < 0 ? n : e + 1;
+    } else {
+      const s = i;
+      while (i < n && !isSpace(rest[i])) i++;
+      value = rest.slice(s, i);
+    }
+    if (name) attrs[localName(name)] = decode(value);
+  }
+}
 
 /**
  * A forgiving XML tokenizer: elements, attributes, text. Prefixes are dropped
@@ -88,10 +119,7 @@ export function parseXml(text) {
     i = j + 1;
     if (!m) continue;
     const node = { name: localName(m[1]), attrs: {}, children: [], text: '' };
-    const rest = body.slice(m[0].length);
-    ATTR.lastIndex = 0;
-    let a;
-    while ((a = ATTR.exec(rest))) node.attrs[localName(a[1])] = decode(a[2] !== undefined ? a[2] : a[3]);
+    readAttrs(body.slice(m[0].length), node.attrs);
     top.children.push(node);
     if (!selfClosing) stack.push(node);
   }
@@ -192,13 +220,17 @@ function mpdRoot(text) {
 /** Each period's length in seconds (null if unknown). */
 function periodDurations(mpd, periods) {
   const total = isoDuration(mpd.attrs.mediaPresentationDuration);
+  let prevEnd = 0; // a period with no @start starts where the previous one ends
   return periods.map((p, i) => {
-    const own = isoDuration(p.attrs.duration);
-    if (own != null) return own;
-    const start = isoDuration(p.attrs.start) || 0;
-    const next = periods[i + 1] && isoDuration(periods[i + 1].attrs.start);
-    if (next != null) return next - start;
-    return total != null ? total - start : null;
+    const ownStart = isoDuration(p.attrs.start);
+    const start = ownStart != null ? ownStart : prevEnd;
+    let d = isoDuration(p.attrs.duration);
+    if (d == null) {
+      const next = periods[i + 1] && isoDuration(periods[i + 1].attrs.start);
+      d = next != null ? next - start : total != null ? total - start : null;
+    }
+    if (d != null) prevEnd = start + d;
+    return d;
   });
 }
 
@@ -346,7 +378,9 @@ function templateSegments(m, x, nodes) {
   if (init) segments.push({ url: url(init, {}) });
   if (!media) return segments;
 
-  const end = m.duration != null ? m.duration * timescale : null;
+  // Timeline times include presentationTimeOffset: so does the period end.
+  const pto = num(inherited(nodes, 'presentationTimeOffset')) || 0;
+  const end = m.duration != null ? pto + m.duration * timescale : null;
   const timelineNode = nodes.map((n) => child(n, 'SegmentTimeline')).find(Boolean);
   if (timelineNode) {
     const S = kids(timelineNode, 'S');
@@ -360,7 +394,7 @@ function templateSegments(m, x, nodes) {
       if (r < 0) {
         const next = S[i + 1] && num(S[i + 1].attrs.t);
         const stop = next != null ? next : end;
-        r = stop != null ? Math.ceil((stop - t) / d - 1e-9) - 1 : 0;
+        r = stop != null ? Math.max(0, Math.ceil((stop - t) / d - 1e-9) - 1) : 0;
       }
       for (let k = 0; k <= r; k++) {
         segments.push({ url: url(media, { Number: number, Time: t }) });
@@ -373,7 +407,9 @@ function templateSegments(m, x, nodes) {
 
   const duration = num(inherited(nodes, 'duration'));
   if (!duration || end == null) return segments;
-  const count = Math.ceil(end / duration - 1e-9);
+  const endNumber = num(inherited(nodes, 'endNumber'));
+  let count = Math.ceil((end - pto) / duration - 1e-9);
+  if (endNumber != null) count = Math.min(count, endNumber - first + 1);
   for (let k = 0; k < count; k++) {
     segments.push({ url: url(media, { Number: first + k, Time: k * duration }) });
   }

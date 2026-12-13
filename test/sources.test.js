@@ -531,3 +531,12 @@ test('DASH: an extractor capture (Vimeo JSON) makes no card', () => {
   const { sources } = buildSources([cap({ url: MPD, kind: 'dash', extractor: true, source: 'vimeo', videoId: '1' })], ctx({ reveal: true }));
   assert.equal(sources.length, 0);
 });
+
+test('DASH: an E-AC-3-only audio set saves as Matroska audio, never M4A', () => {
+  const eac3 = aRep(1, { codecs: 'ec-3' });
+  const s = dashCard(dashInfo({ video: [vRep(720)], audio: [eac3] })).sources[0];
+  assert.equal(s.options.find((o) => o.group === 'av').container, 'MP4'); // video + E-AC-3 in MP4 is fine
+  const aud = real(s).filter((o) => o.group === 'audio');
+  assert.deepEqual(aud.map((o) => o.container), ['MKV']);
+  assert.equal(effectiveFilename(s, aud[0], 'audio'), 'Page.mka');
+});
