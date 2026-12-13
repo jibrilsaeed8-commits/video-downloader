@@ -46,3 +46,12 @@ test('upgradedKind only upgrades progressive → specific', () => {
   assert.equal(upgradedKind({ kind: 'hls' }, { kind: 'progressive' }), null);
   assert.equal(upgradedKind({ kind: 'hls' }, { kind: 'hls' }), null);
 });
+
+test('ignoredCapture: page-scan googlevideo clips are dropped, extractor ones kept', async () => {
+  const { ignoredCapture } = await import('../background/media-utils.js');
+  const clip = 'https://rr2---sn-aj5goc-5x.googlevideo.com/videoplayback?itag=18&dur=30.534&mime=video%2Fmp4';
+  assert.equal(ignoredCapture({ url: clip, extractor: false }), true);
+  assert.equal(ignoredCapture({ url: clip }), true);
+  assert.equal(ignoredCapture({ url: clip, extractor: true }), false);
+  assert.equal(ignoredCapture({ url: 'https://cdn.test/clip.mp4' }), false);
+});

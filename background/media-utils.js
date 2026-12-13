@@ -68,6 +68,17 @@ export function isExtractorOwned(url) {
 }
 
 /**
+ * True for a page-scan or page-hook capture of a URL a site extractor owns
+ * (e.g. YouTube ad / hover-preview clips played through a plain <video>).
+ * Extractor captures are never ignored.
+ * @param {{url: string, extractor?: boolean}} entry
+ * @returns {boolean}
+ */
+export function ignoredCapture(entry) {
+  return !entry.extractor && isExtractorOwned(entry.url);
+}
+
+/**
  * Normalised key for deduplication: the URL without range/counter params
  * and without a fragment.
  * @param {string} url

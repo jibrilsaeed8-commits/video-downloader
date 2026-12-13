@@ -15,6 +15,7 @@ import {
   classifyMedia,
   isSegmentUrl,
   isExtractorOwned,
+  ignoredCapture,
   dedupKey,
   resolveKind,
   mergeCapture,
@@ -641,6 +642,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     const entry = captureFromMessage(partial);
+    if (ignoredCapture(entry)) {
+      sendResponse({ ok: true, ignored: true });
+      return false;
+    }
     ready.then(() => {
       if (sender.tab && sender.tab.favIconUrl) {
         setMeta(tabId, { favicon: sender.tab.favIconUrl, pageTitle: sender.tab.title || null });
