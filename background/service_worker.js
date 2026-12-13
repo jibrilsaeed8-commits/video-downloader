@@ -91,6 +91,7 @@ async function getTabState(tabId) {
     renames: renameMap.get(tabId) || {},
     hidden: hiddenMap.get(tabId) || new Set(),
     reveal: revealTabs.has(tabId),
+    language: navigator.language || '',
   });
 }
 

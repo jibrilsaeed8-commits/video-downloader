@@ -16,6 +16,7 @@ const LOCK_HINTS = {
   ciphered: 'YouTube encrypts these streams. Command-line tools such as yt-dlp can still download them.',
   'encrypted-hls': 'This stream is encrypted and this extension can\'t decrypt it.',
   live: 'Live streams aren\'t supported yet.',
+  drm: 'This stream is protected (DRM) and can\'t be downloaded.',
 };
 
 const EXT_BY_CONTAINER = {
@@ -230,6 +231,90 @@ function hlsOptions(info) {
   return [];
 }
 
+// --- DASH -------------------------------------------------------------------
+
+const MP4_VIDEO = /^(avc1|avc3|hvc1|hev1|av01|vp09)/i;
+const MP4_AUDIO = /^(mp4a|ac-3|ec-3)/i;
+const WEBM_VIDEO = /^(vp8|vp9|vp09|av01)/i;
+const WEBM_AUDIO = /^(opus|vorbis)/i;
+const AUDIO_IN_CODECS = /(^|,)\s*(mp4a|ac-3|ec-3|opus|vorbis)/i;
+
+/** 'mp4' / 'webm' when the representation can go into that container, else null. */
+function dashFamily(rep, type) {
+  const codec = (rep.codecs || '').split(',')[0].trim();
+  const [mp4, webm] = type === 'video' ? [MP4_VIDEO, WEBM_VIDEO] : [MP4_AUDIO, WEBM_AUDIO];
+  if (rep.family === 'mp4' && (!codec || mp4.test(codec))) return 'mp4';
+  if (rep.family === 'webm' && (!codec || webm.test(codec))) return 'webm';
+  return null;
+}
+
+/** MP4 / M4A when every track is MP4-family, WEBM when all are WebM, else MKV. */
+function dashContainer(videoFamily, audioFamily) {
+  if (!videoFamily) return audioFamily === 'webm' ? 'WEBM' : 'M4A';
+  if (!audioFamily || audioFamily === videoFamily) return videoFamily === 'webm' ? 'WEBM' : 'MP4';
+  return 'MKV';
+}
+
+/**
+ * The audio set video rows play with: Role main, else the browser's language,
+ * else the first set in the manifest.
+ */
+function defaultAudioSet(sets, language) {
+  const lang = String(language || '').split('-')[0].toLowerCase();
+  const primary = (r) => String(r.lang || '').split('-')[0].toLowerCase();
+  return sets.find((set) => set.some((r) => r.role === 'main'))
+    || (lang && sets.find((set) => set.some((r) => primary(r) === lang)))
+    || sets[0] || null;
+}
+
+/** Best usable audio of a set: same container family first, AAC first, then bitrate. */
+function pickDashAudio(set, family) {
+  const usable = set.filter((r) => dashFamily(r, 'audio'));
+  const same = usable.filter((r) => dashFamily(r, 'audio') === family);
+  const pool = same.length ? same : usable;
+  const aac = (r) => /^mp4a/i.test(r.codecs || '');
+  return pool.slice().sort((a, b) => (aac(b) - aac(a)) || ((b.bandwidth || 0) - (a.bandwidth || 0)))[0] || null;
+}
+
+function dashOptions(url, info, language) {
+  const sets = [];
+  for (const r of info.audio) {
+    const set = sets.find((x) => x[0].setIndex === r.setIndex);
+    if (set) set.push(r); else sets.push([r]);
+  }
+  const mainSet = defaultAudioSet(sets, language);
+  const option = (o, video, audio) => ({
+    id: hash('o:dash:' + url + '|' + (video ? video.key : '') + '|' + (audio ? audio.key : '')),
+    width: null, height: null, fps: null, codecs: null,
+    ...o,
+    bitrateKbps: Math.round(((video && video.bandwidth) || 0) / 1000 + ((audio && audio.bandwidth) || 0) / 1000) || null,
+    sizeBytes: estimate(((video && video.bandwidth) || 0) + ((audio && audio.bandwidth) || 0), info.duration),
+    sizeIsEstimate: true,
+    dashUrl: url, dashVideo: video ? video.key : null, dashAudio: audio ? audio.key : null,
+  });
+  const opts = [];
+  for (const v of info.video) {
+    const vf = dashFamily(v, 'video');
+    if (!vf) continue;
+    const muxed = AUDIO_IN_CODECS.test(v.codecs || '');
+    const a = !muxed && mainSet ? pickDashAudio(mainSet, vf) : null;
+    opts.push(option({
+      group: a || muxed ? 'av' : 'video',
+      container: dashContainer(vf, a && dashFamily(a, 'audio')),
+      width: v.width, height: v.height, fps: v.frameRate ? Math.round(v.frameRate) : null, codecs: v.codecs,
+    }, v, a));
+  }
+  for (const set of sets) {
+    const a = pickDashAudio(set, 'mp4');
+    if (!a) continue;
+    opts.push(option({
+      group: 'audio', container: dashContainer(null, dashFamily(a, 'audio')),
+      name: a.label || a.lang || null, codecs: a.codecs,
+    }, null, a));
+  }
+  return opts;
+}
+
 /** H.264 plays everywhere; VP9/AV1 in MP4 doesn't. */
 function preferVariant(a, b) {
   const avc = (o) => (o.codecs ? /avc/i.test(o.codecs) : true);
@@ -261,6 +346,9 @@ function mp3Base(source) {
   const opts = source.options;
   if (opts.some((o) => o.container === 'MP3')) return null;
   const audio = opts.filter((o) => o.group === 'audio');
+  const dashAv = opts.filter((o) => o.group === 'av' && o.dashAudio)
+    .reduce((a, b) => (!a || (b.bitrateKbps || 0) > (a.bitrateKbps || 0) ? b : a), null);
+  if (dashAv) return audio.find((o) => o.dashAudio === dashAv.dashAudio) || dashAv; // the default audio
   if (audio.length) {
     const top = opts.filter((o) => o.group === 'av' && o.hlsAudioUrl)
       .reduce((a, b) => (!a || (b.bitrateKbps || 0) > (a.bitrateKbps || 0) ? b : a), null);
@@ -277,6 +365,21 @@ function mp3Base(source) {
 function mp3Options(source) {
   const base = mp3Base(source);
   if (!base) return [];
+  if (base.dashUrl) {
+    // From the audio track; a stream whose video carries the sound uses that.
+    const dashAudio = base.dashAudio || null;
+    const dashVideo = dashAudio ? null : base.dashVideo;
+    const from = base.dashUrl + '|' + (dashAudio || dashVideo);
+    return MP3_KBPS.map((k) => ({
+      id: hash('o:mp3:' + k + ':' + from),
+      group: 'audio', container: 'MP3', mp3Kbps: k,
+      width: null, height: null, bitrateKbps: k,
+      sizeBytes: estimate(k * 1000, source.duration),
+      sizeIsEstimate: true,
+      url: null, hlsVariantUrl: null, hlsAudioUrl: null,
+      dashUrl: base.dashUrl, dashVideo, dashAudio,
+    }));
+  }
   const from = base.hlsVariantUrl || base.url;
   return MP3_KBPS.map((k) => ({
     id: hash('o:mp3:' + k + ':' + from),
@@ -346,8 +449,8 @@ function mergeSameVideoHls(groups) {
 
 /**
  * @param {object[]} captures  raw MediaEntry captures for one tab
- * @param {object} ctx  { settings, hls: {url: HlsInfo}, mainVideo, renames,
- *                        hidden: Set, pageTitle, favicon, reveal }
+ * @param {object} ctx  { settings, hls: {url: HlsInfo|DashInfo}, mainVideo, renames,
+ *                        hidden: Set, pageTitle, favicon, reveal, language }
  * @returns {{sources: object[], hiddenCount: number}}
  */
 export function buildSources(captures, ctx) {
@@ -433,7 +536,15 @@ export function buildSources(captures, ctx) {
     }
 
     if (c.kind === 'dash') {
-      base('dash:' + dedupKey(c.url), 'dash', c);
+      const s = base('dash:' + dedupKey(c.url), 'dash', c);
+      const info = hlsInfo[c.url];
+      if (!info) { s.probing = true; continue; }
+      if (!info.ok || info.kind !== 'dash') { s.probeFailed = true; continue; }
+      if (typeof info.duration === 'number') s.duration = info.duration;
+      if (info.encrypted) { s.locked = lockOf('drm'); continue; }
+      if (info.live) { s.locked = lockOf('live'); continue; }
+      s.options = dashOptions(c.url, info, ctx.language);
+      if (!s.options.length) s.probeFailed = true; // no quality this extension can save
       continue;
     }
 
