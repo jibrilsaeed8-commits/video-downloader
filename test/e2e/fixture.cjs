@@ -15,6 +15,9 @@
 //                   escaped) m360, m720 and short (5 s): one card, 360 + 720
 //   /dash.html      fetches stream.mpd: MPEG-DASH, 30 s, video 360p + 720p and
 //                   AAC audio (SegmentTemplate + SegmentTimeline, fMP4 pieces)
+//   /live.html      a live stream: livem.m3u8?id=… (360p + separate audio)
+//                   whose 3-piece window advances one 2 s piece every 2 s from
+//                   the first request for that id; /live-end?id=… ends it
 //   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
 //   a couple of seconds (time to close the popup / clear the list).
 
@@ -26,7 +29,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v9');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v10');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -121,7 +124,30 @@ setTimeout(() => { document.title = 'E2E Sounds loaded'; }, 500);</script>`);
     'v360.m3u8',
   ].join('\n') + '\n');
   fs.writeFileSync(path.join(DIR, 'dub.html'), page('E2E Dub', 'dub.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'live.html'), `<!doctype html><title>E2E Live</title><p>E2E Live</p>
+<script>window.liveId=Math.random().toString(36).slice(2);fetch('livem.m3u8?id='+liveId).then(r=>r.text()).finally(()=>{document.title='E2E Live loaded'});</script>`);
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
+}
+
+/** Live playlists: one clock per id, started by its first request. */
+const LIVE_PIECES = 15; // v360_000.ts … v360_014.ts, aud_000.ts … (2 s each)
+const liveStart = new Map();
+const liveEnded = new Set();
+function livePlaylist(id, track) {
+  if (!liveStart.has(id)) liveStart.set(id, Date.now());
+  const newest = Math.min(LIVE_PIECES - 1, Math.floor((Date.now() - liveStart.get(id)) / 2000));
+  const first = Math.max(0, newest - 2);
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:2', '#EXT-X-MEDIA-SEQUENCE:' + first];
+  for (let i = first; i <= newest; i++) lines.push('#EXTINF:2.000,', (track === 'a' ? 'aud_' : 'v360_') + String(i).padStart(3, '0') + '.ts');
+  if (liveEnded.has(id) || newest === LIVE_PIECES - 1) lines.push('#EXT-X-ENDLIST');
+  return lines.join('\n') + '\n';
+}
+function liveMaster(id) {
+  if (!liveStart.has(id)) liveStart.set(id, Date.now());
+  return ['#EXTM3U',
+    `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="live.m3u8?id=${id}&t=a"`,
+    '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="aud"',
+    `live.m3u8?id=${id}&t=v`].join('\n') + '\n';
 }
 
 const TYPES = {
@@ -132,7 +158,16 @@ const TYPES = {
 function serve() {
   let flakyHits = 0;
   const server = http.createServer((req, res) => {
-    const name = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
+    const u = new URL(req.url, 'http://x');
+    const name = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
+    if (name === 'livem.m3u8' || name === 'live.m3u8' || name === 'live-end') {
+      const id = u.searchParams.get('id') || '';
+      if (name === 'live-end') liveEnded.add(id);
+      const body = name === 'live-end' ? 'ok' : name === 'livem.m3u8' ? liveMaster(id) : livePlaylist(id, u.searchParams.get('t'));
+      res.writeHead(200, { 'content-type': TYPES['.m3u8'], 'cache-control': 'no-store' });
+      res.end(body);
+      return;
+    }
     const file = path.join(DIR, path.basename(name));
     if (name === 'flaky.m3u8' && ++flakyHits <= 2) { res.writeHead(503); res.end('busy'); return; }
     if (name.startsWith('strict/') && !String(req.headers.referer || '').startsWith(STRICT_REFERER)) {

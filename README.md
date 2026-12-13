@@ -12,7 +12,8 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 |---|---|---|---|
 | MP4 / WebM / MOV direct | Yes | Yes | Via network sniffer + DOM scan |
 | HLS (`.m3u8`) | Yes | Yes — muxed to MP4, MP3 (320/192/128 kbps), or original audio (.m4a); other named audio tracks (e.g. YouTube's dubbed languages) as MP3 192 kbps | Separate audio renditions are merged in. Requires ffmpeg.wasm vendor files |
-| HLS encrypted (AES-128) / live | Detected | Disabled | Shown as a locked card |
+| HLS live | Yes | Recorded — **● Record** / **Stop**, saved as MP4 parts | From the live edge; a new part every 30 min or 1 GB |
+| HLS encrypted (AES-128), live DASH, live audio-only | Detected | Disabled | Shown as a locked card |
 | DASH (`.mpd`) | Yes | Yes — muxed to MP4 (WEBM / MKV when the codecs need it), MP3 (320/192/128 kbps), or original audio (.m4a / .webm / .mka) | SegmentTemplate (incl. SegmentTimeline), SegmentList and SegmentBase. The longest period is used. Pieces named like files (e.g. `seg_12.m4v`) don't get their own cards. Protected (DRM) and live manifests are locked cards. Requires ffmpeg.wasm vendor files |
 | Vimeo public videos | Yes (extractor) | Yes | Progressive streams only |
 | YouTube — uncipered streams | Yes (extractor) | Yes | Many short/embed videos |
@@ -68,7 +69,8 @@ See `vendor/ffmpeg/README.md` for the exact CDN URLs and a download snippet.
    - **✎** renames the file. **✕** hides the card.
    - The **▾** menu next to ⤓ Get: Download · Download as… (pick a folder) · Download as MP3 (at the MP3 quality in Settings, 192 kbps by default) · Copy URL · Details.
 4. Progress shows on the card and keeps going if you close the popup. Downloads whose card is gone (page changed, list cleared) show in the **Downloads** strip at the top; only **Cancel** stops a download.
-5. Footer: **⚙** Settings · **No video?** (tips + Force detection) · **🕘** History · **📁** open the downloads folder · **🗑** clear the list.
+5. **Live streams** get a red **LIVE** badge and a **● Record** button instead of ⤓ Get. Recording starts at the live edge (with up to the last 30 s the stream still lists) and runs in the background — close the popup, even the stream's tab. The card reads **● Recording 12:34 · 210 MB**; **Stop** saves it. It also saves on its own when the stream ends or stops sending video for 60 s. Every 30 minutes (or 1 GB) the recording so far is saved as `Title (part N).mp4` and its memory is freed, so there is no length limit; a recording that never reaches a part boundary is saved as `Title.mp4`. Parts never ask where to save. Other downloads keep running while you record; a normal stream download or MP3 conversion only delays a part's save until it finishes.
+6. Footer: **⚙** Settings · **No video?** (tips + Force detection) · **🕘** History · **📁** open the downloads folder · **🗑** clear the list.
 
 Very large HLS streams (over 20 Mbps, about 4K) ask for confirmation on the card before starting. Tiny clips and ads (under 20 s or 500 KB) are hidden; a "N hidden — show" link brings them back.
 
@@ -108,7 +110,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - **YouTube ciphered streams** — Implementing this requires re-implementing yt-dlp's JS decipher pipeline (downloading `base.js`, parsing the signature function, running it in a sandboxed VM). Out of scope. The extension *detects* ciphered streams and shows an amber badge with a note to use yt-dlp.
 - **DRM-protected content** (Widevine, PlayReady, FairPlay) — Cannot be downloaded by any browser extension. The decryption keys never leave the trusted execution environment.
 - **Authenticated / cookie-gated HLS** — Segment requests that require session cookies may fail if the offscreen document's fetch context does not share the page's cookie jar.
-- **Live HLS streams** — The extension downloads the VOD manifest as a snapshot. Live/event streams with sliding windows are not supported; only the segments available at probe time are downloaded.
+- **Live streams** — Live HLS is recorded from the live edge, not from the start of the stream's rewind (DVR) window. Live DASH and audio-only live streams are locked. A browser restart or crash mid-recording loses the part in progress (parts already saved are kept). Ads a site stitches into the stream are recorded too.
 
 ---
 
@@ -137,7 +139,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 : This can happen if some HLS segments failed to download (network error). Re-download with a lower concurrency setting (try 1–2). Also check that ffmpeg-core.wasm is the correct file for your ffmpeg-core.js version.
 
 **Amber badge / "🔒 Locked by the site"**
-: Every detected stream is locked (YouTube ciphered, encrypted HLS or a live stream). For YouTube, Use [yt-dlp](https://github.com/yt-dlp/yt-dlp) (`yt-dlp <URL>`) to download these.
+: Every detected stream is locked (YouTube ciphered, encrypted HLS, live DASH or a live audio-only stream). For YouTube, Use [yt-dlp](https://github.com/yt-dlp/yt-dlp) (`yt-dlp <URL>`) to download these.
 
 ---
 

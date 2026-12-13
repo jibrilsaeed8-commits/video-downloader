@@ -174,12 +174,14 @@ export function createQueue(deps) {
   /** Terminal transition: drop from the active set, record, notify, refill. */
   async function finish(job, state, error = null) {
     const live = job.kind === 'live';
+    let savedName = job.filename;
     if (live) {
       // Leftover blobs of parts that never reached a browser download.
       for (const p of job.parts || []) if (p.state === 'saving' && p.blobUrl) deps.offscreen.revoke(p.blobUrl);
       const saved = (job.parts || []).filter((p) => p.state === 'saved');
       job.sizeBytes = saved.reduce((n, p) => n + (p.sizeBytes || 0), 0) || null;
       job.downloadId = saved.length ? saved[saved.length - 1].downloadId : null;
+      if (saved.length) savedName = saved[saved.length - 1].filename || job.filename;
     }
     job.state = state;
     job.error = error;
@@ -193,7 +195,7 @@ export function createQueue(deps) {
       history.unshift({
         id: job.id,
         name: job.meta && job.meta.name || job.filename,
-        filename: job.filename,
+        filename: savedName,
         thumbnail: job.meta && job.meta.thumbnail || null,
         site: job.meta && job.meta.site || null,
         sizeBytes: job.sizeBytes || (job.progress && job.progress.bytes) || null,
@@ -310,14 +312,13 @@ export function createQueue(deps) {
       if (msg.blobUrl) deps.offscreen.revoke(msg.blobUrl);
       return;
     }
-    const part = { n: msg.part, downloadId: null, sizeBytes: msg.sizeBytes || null, state: 'saving', blobUrl: msg.blobUrl };
+    const filename = partFilename(job.filename, msg.part, msg.part === 1 && msg.last === true);
+    const part = { n: msg.part, filename, downloadId: null, sizeBytes: msg.sizeBytes || null, state: 'saving', blobUrl: msg.blobUrl };
     job.parts.push(part);
     await save(job);
     try {
       // Never Save As: a dialog every 30 minutes while the user is away helps no one.
-      part.downloadId = await deps.downloads.download({
-        url: msg.blobUrl, filename: partFilename(job.filename, msg.part, msg.part === 1 && msg.last === true), saveAs: false,
-      });
+      part.downloadId = await deps.downloads.download({ url: msg.blobUrl, filename, saveAs: false });
       await save(job);
     } catch {
       await partEnded(job, part, false);

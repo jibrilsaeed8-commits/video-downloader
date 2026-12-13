@@ -661,3 +661,11 @@ test('live DASH stays locked with its own hint; encrypted live HLS stays encrypt
   assert.equal(byKind.dash.hint, "Live DASH streams aren't supported yet.");
   assert.equal(byKind.hls.reason, 'encrypted-hls');
 });
+
+test('a live master with a 2 s window is not hidden as junk, and its rows carry no size', () => {
+  const { sources, hiddenCount } = buildSources([cap({ url: LIVE_MASTER, kind: 'hls' })],
+    ctx({ hls: { [LIVE_MASTER]: liveMasterInfo({ duration: 2 }) } }));
+  assert.equal(hiddenCount, 0);
+  assert.equal(sources.length, 1);
+  assert.ok(sources[0].options.every((o) => o.sizeBytes == null));
+});

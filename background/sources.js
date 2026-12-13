@@ -133,7 +133,7 @@ export function frameTarget(source) {
 
 /** True when a source looks like an ad/preview/tracking clip. */
 export function isJunk(source, mainVideo) {
-  if (source.kind === 'fmt' || source.locked) return false;
+  if (source.kind === 'fmt' || source.locked || source.live) return false;
   if (matchesMain(source, mainVideo)) return false;
   if (source.probeFailed) return true;
   if (typeof source.duration === 'number' && source.duration < JUNK_MIN_SECONDS) return true;
@@ -424,7 +424,9 @@ function mp3Options(source) {
 function makeLive(s) {
   s.duration = null;
   if (s.locked) return;
-  s.options = s.options.filter((o) => o.hlsVariantUrl && o.group !== 'audio').map((o) => ({ ...o, live: true }));
+  // No size: an estimate from the playlist window would be tiny (and junk-filtered).
+  s.options = s.options.filter((o) => o.hlsVariantUrl && o.group !== 'audio')
+    .map((o) => ({ ...o, live: true, sizeBytes: null, sizeIsEstimate: false }));
   if (!s.options.length) s.locked = lockOf('live-audio');
 }
 

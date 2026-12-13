@@ -483,6 +483,112 @@ function streams(file) {
       await popup.close();
       await d.page.close();
     });
+    // ---- live recording ------------------------------------------------------
+    const card = '.card:has(.badge.hls)';
+    const newestFiles = (n) => files().map((f) => path.join(dlDir, f))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs).slice(0, n);
+    const lastHistory = async () => (await sw.evaluate(() => chrome.storage.local.get('history'))).history[0];
+    async function startRecording(popup) {
+      // Every live.html is the same stream address: the card may still show the last recording.
+      await popup.waitForSelector(card, { timeout: 20000 }).catch(() => {});
+      const again = await popup.$(card + ' button.link-btn:text("Again")');
+      if (again) await again.click();
+      await popup.waitForSelector(card + ' .split .main:text("Record")', { timeout: 20000 })
+        .catch(async (e) => { throw new Error(e.message.split('\n')[0] + ' — cards: ' + JSON.stringify(await popup.$$eval('.card', (cs) => cs.map((c) => c.innerText.replace(/\s+/g, ' '))))); });
+      expect(/LIVE/.test(await popup.$eval(card + ' .thumb', (t) => t.innerText)), 'live card should show LIVE');
+      await popup.click(card + ' .split .main');
+      await waitFor(async () => /Recording/.test(await popup.$eval(card, (c) => c.innerText).catch(() => '')), 15000, '● Recording')
+        .catch(async (e) => { throw new Error(e.message + ' — card: ' + (await popup.$eval(card, (c) => c.innerText.replace(/\s+/g, ' ')).catch(() => '?'))); });
+    }
+    async function recordedSeconds(popup, secs) {
+      await waitFor(async () => {
+        const m = /Recording (\d+):(\d+)/.exec(await popup.$eval(card, (c) => c.innerText).catch(() => ''));
+        return m && Number(m[1]) * 60 + Number(m[2]) >= secs;
+      }, 30000, secs + ' s recorded');
+    }
+    async function waitLiveSaved(since) {
+      return waitFor(async () => {
+        const h = await lastHistory();
+        if (h && h.live && h.finishedAt > since && !h.ok) throw new Error('recording failed: ' + h.error);
+        return h && h.live && h.finishedAt > since && h.ok ? h : null;
+      }, 60000, 'recording saved');
+    }
+
+    await check('19. live stream: Record, Stop, one MP4 with video + audio starting at 0:00', async () => {
+      const lp = await openPage('live.html');
+      const popup = await openPopup(lp.tabId);
+      const t0 = Date.now();
+      const before = files().length;
+      await startRecording(popup);
+      await recordedSeconds(popup, 4);
+      await popup.click(card + ' button:text("Stop")');
+      const h = await waitLiveSaved(t0);
+      expect(!/\(part/.test(h.filename), 'one-part recording named "' + h.filename + '"');
+      await waitFor(() => files().length > before, 10000, 'recording on disk');
+      const [f] = newestFiles(1);
+      const s = streams(f);
+      expect(s.includes('video') && s.includes('audio'), 'expected video+audio, got ' + s.join(','));
+      const start = Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=start_time', '-of', 'csv=p=0', f]).stdout.toString());
+      expect(start < 0.5, 'recording should start at 0:00, starts at ' + start);
+      await popup.close();
+      await lp.page.close();
+    });
+
+    await check('20. the stream ending saves the recording on its own', async () => {
+      const lp = await openPage('live.html');
+      const popup = await openPopup(lp.tabId);
+      const t0 = Date.now();
+      await startRecording(popup);
+      await recordedSeconds(popup, 2);
+      await lp.page.evaluate(() => fetch('live-end?id=' + window.liveId));
+      await waitLiveSaved(t0);
+      await popup.close();
+      await lp.page.close();
+    });
+
+    await check('21. a part limit saves the recording in parts', async () => {
+      await sw.evaluate(() => chrome.storage.local.set({ debugLivePartLimits: { seconds: 4 } }));
+      try {
+        const lp = await openPage('live.html');
+        const popup = await openPopup(lp.tabId);
+        const t0 = Date.now();
+        const before = files().length;
+        await startRecording(popup);
+        await waitFor(async () => /part 2/.test(await popup.$eval(card, (c) => c.innerText).catch(() => '')), 30000, 'part 2');
+        await recordedSeconds(popup, 7); // part 2 holds pieces too
+        await popup.click(card + ' button:text("Stop")');
+        const h = await waitLiveSaved(t0);
+        expect(/ \(part \d+\)\.mp4$/.test(h.filename), 'last part saved as ' + h.filename);
+        await waitFor(() => files().length >= before + 2, 10000, 'two part files');
+        for (const f of newestFiles(files().length - before)) {
+          const s = streams(f);
+          expect(s.includes('video'), path.basename(f) + ' has no video: ' + s.join(','));
+        }
+        await popup.close();
+        await lp.page.close();
+      } finally {
+        await sw.evaluate(() => chrome.storage.local.remove('debugLivePartLimits'));
+      }
+    });
+
+    await check('22. a stream download finishes while a recording runs', async () => {
+      const lp = await openPage('live.html');
+      const lpop = await openPopup(lp.tabId);
+      const t0 = Date.now();
+      await startRecording(lpop);
+      const vod = await openPage('index.html?during-recording'); // its own tab: earlier cases changed the first one
+      const popup = await openPopup(vod.tabId);
+      await readyToDownload(popup).catch(async (e) => { throw new Error(e.message.split('\n')[0] + ' — cards: ' + JSON.stringify(await popup.$$eval('.card', (cs) => cs.map((c) => c.innerText.replace(/\s+/g, ' '))))); });
+      await popup.click('.card .split .main');
+      await waitFor(async () => /Downloaded/.test(await cardText(popup)), 60000, 'stream download while recording');
+      expect(/Recording/.test(await lpop.$eval(card, (c) => c.innerText)), 'recording should still run');
+      await lpop.click(card + ' button:text("Stop")');
+      await waitLiveSaved(t0);
+      await popup.close();
+      await vod.page.close();
+      await lpop.close();
+      await lp.page.close();
+    });
   } finally {
     await ctx.close();
     server.close();

@@ -465,6 +465,7 @@ test('stop asks the recorder to finish; done once the last part is saved', async
   assert.equal(h.live, true);
   assert.equal(h.sizeBytes, 150);
   assert.equal(h.downloadId, 101);
+  assert.equal(h.filename, 'Vids/Live 1 (part 2).mp4');
   assert.equal(calls.notify.at(-1).title, 'Recording saved (2 parts)');
 });
 

@@ -9,7 +9,7 @@ import { renderCard, needsConfirm, patchProgress } from './card.js';
 import { renderStrip } from './strip.js';
 import { closeIfDetached, closePopover } from './popover.js';
 
-const ACTIVE = new Set(['queued', 'running', 'muxing', 'saving']);
+const ACTIVE = new Set(['queued', 'running', 'muxing', 'saving', 'recording']);
 const $ = (id) => document.getElementById(id);
 
 const state = {
