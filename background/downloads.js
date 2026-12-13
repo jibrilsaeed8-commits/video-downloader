@@ -473,7 +473,43 @@ export function createQueue(deps) {
     }
   }
 
+  /**
+   * A save whose browser download never got its id: the service worker died
+   * between starting the save and hearing back. Adopt the download if the
+   * browser did start it, else start it again; a blob that's gone fails it.
+   * Without this the job (or recording part) shows "Saving…" forever.
+   */
+  async function resumeSave(url, filename, saveAs) {
+    const [found] = await deps.downloads.search({ url }).catch(() => []);
+    if (found) return found.id;
+    return deps.downloads.download({ url, filename, saveAs });
+  }
+
+  async function resumeSaves() {
+    for (const job of await allJobs()) {
+      if (job.kind === 'live') {
+        for (const part of (job.parts || []).filter((p) => p.state === 'saving' && p.downloadId == null && p.blobUrl)) {
+          try {
+            part.downloadId = await resumeSave(part.blobUrl, part.filename, false);
+            await save(job);
+          } catch {
+            await partEnded(job, part, false);
+          }
+        }
+      } else if (job.state === 'saving' && job.downloadId == null && job.blobUrl) {
+        try {
+          job.downloadId = await resumeSave(job.blobUrl, job.filename, Boolean(job.saveAs));
+          await save(job);
+        } catch (err) {
+          deps.offscreen.revoke(job.blobUrl);
+          await finish(job, 'failed', (err && err.message) || 'Saving failed — try again');
+        }
+      }
+    }
+  }
+
   async function rehydrate() {
+    await resumeSaves();
     await pollDirect();
     await pump();
   }

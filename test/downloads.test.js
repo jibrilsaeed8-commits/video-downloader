@@ -533,3 +533,40 @@ test('a history write that fails (storage full) still notifies and starts the ne
   assert.deepEqual(await states(q), { s2: 'running' });
   assert.equal(calls.notify.length, 1);
 });
+
+/** A stream job left in 'saving' with no download id: the service worker died mid-save. */
+async function stuckInSaving() {
+  const { q, deps, calls } = setup();
+  const job = await q.enqueue(hls(1));
+  deps.downloads.download = () => new Promise(() => {}); // the worker dies before this answers
+  q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/9', sizeBytes: 10 });
+  await new Promise((r) => setTimeout(r, 20));
+  // Read through a fresh queue: this one is stuck waiting on that download.
+  const [j] = await createQueue(deps).listActive();
+  assert.equal(j.state, 'saving');
+  assert.equal(j.downloadId, null);
+  return { deps, calls, job };
+}
+
+test('after a worker restart, a save that never got its download id is picked up again', async () => {
+  const { deps, calls, job } = await stuckInSaving();
+  deps.downloads.download = async (opts) => { calls.download.push(opts); return 777; };
+  const q2 = createQueue(deps);
+  await q2.rehydrate();
+  const [j] = await q2.listActive();
+  assert.equal(j.id, job.id);
+  assert.equal(j.downloadId, 777);
+  assert.equal(calls.download.at(-1).url, 'blob:x/9');
+});
+
+test('after a worker restart, a save the browser did start is adopted, not saved twice', async () => {
+  const { deps, calls } = await stuckInSaving();
+  const before = calls.download.length;
+  deps.downloads.search = async (q) => (q.url === 'blob:x/9' ? [{ id: 555, state: 'in_progress', url: 'blob:x/9' }] : []);
+  deps.downloads.download = async (opts) => { calls.download.push(opts); return 999; };
+  const q2 = createQueue(deps);
+  await q2.rehydrate();
+  const [j] = await q2.listActive();
+  assert.equal(j.downloadId, 555);
+  assert.equal(calls.download.length, before);
+});
