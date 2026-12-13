@@ -208,13 +208,14 @@ export function patchProgress(root, job, suffix = '') {
   if (text) text.textContent = prefix + progressText(job) + suffix;
 }
 
-/** Seconds each recording's timer showed last, so it never steps back. */
-const shownSeconds = new Map();
+/** What each recording's timer showed last, and when: `{seconds, at}`. */
+const shown = new Map();
 
 /** "● Recording 12:34 · 210 MB": a red dot, the time in bold, the rest quiet. */
 function patchRecording(text, job, suffix) {
-  const r = recordingParts(job, Date.now(), shownSeconds.get(job.id) || 0);
-  shownSeconds.set(job.id, r.seconds);
+  const now = Date.now();
+  const r = recordingParts(job, now, shown.get(job.id) || null);
+  shown.set(job.id, { seconds: r.seconds, at: now });
   text.classList.toggle('saving', r.saving);
   const parts = r.saving
     ? ['Saving recording · ', h('b', { class: 'rec-time', text: r.time })]

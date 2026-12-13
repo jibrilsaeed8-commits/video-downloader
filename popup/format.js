@@ -57,24 +57,27 @@ export function sizeLabel(o) {
 /** HLS and DASH jobs report pieces done / pieces total; other jobs report bytes. */
 const countsPieces = (job) => job.kind === 'hls' || job.kind === 'dash';
 
-/** Longest the timer runs on past the last progress update (a stalled stream stops it). */
-const TIMER_RUN_ON_SECONDS = 10;
-
 /**
  * A recording's line, in pieces the card styles apart. The recorder reports
- * its length every few seconds; in between, the timer runs on from the last
- * report (`progress.at`), so it ticks every second. `atLeast` is what the
- * timer showed last: a report a little behind it doesn't step it back.
+ * its length every few seconds, and a slow piece can hold a report up for half
+ * a minute. So the timer runs by the clock: from the last report
+ * (`progress.at`), or from what it showed last (`prev`, `{seconds, at}`),
+ * whichever is further on. A report never steps it back, and one behind it (a
+ * piece that failed) never stops it.
  * @returns {{saving: boolean, seconds: number, time: string, meta: string}}
  */
-export function recordingParts(job, now = Date.now(), atLeast = 0) {
+export function recordingParts(job, now = Date.now(), prev = null) {
   const p = job.progress || {};
-  let seconds = p.seconds || 0;
-  if (!job.stopping && typeof p.at === 'number') {
-    seconds += Math.min(TIMER_RUN_ON_SECONDS, Math.max(0, (now - p.at) / 1000));
+  const reported = p.seconds || 0;
+  const shown = prev ? prev.seconds : 0;
+  let seconds;
+  if (job.stopping) seconds = Math.max(reported, shown); // what it reached
+  else {
+    const fromReport = reported + (typeof p.at === 'number' ? Math.max(0, now - p.at) / 1000 : 0);
+    const fromShown = prev ? shown + Math.max(0, now - prev.at) / 1000 : 0;
+    seconds = Math.max(fromReport, fromShown);
   }
-  seconds = Math.floor(job.stopping ? seconds : Math.max(seconds, atLeast));
-  const time = formatDuration(seconds);
+  const time = formatDuration(Math.floor(seconds));
   if (job.stopping) return { saving: true, seconds, time, meta: '' };
   const meta = [p.bytes ? humanSize(p.bytes) : '', p.part > 1 ? 'part ' + p.part : ''].filter(Boolean).join(' · ');
   return { saving: false, seconds, time, meta };
