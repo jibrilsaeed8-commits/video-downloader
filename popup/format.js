@@ -24,8 +24,9 @@ export function optionLabel(o) {
   if (o.width && o.height) parts.push(o.width + '×' + o.height);
   else if (o.height) parts.push(o.height + 'p');
   else if (o.group === 'audio' && o.name) {
+    // An MP3 of a dubbed track: bitrate first, so a long name is what gets cut off.
+    if (o.mp3Kbps) parts.push(rateLabel(o.mp3Kbps));
     parts.push(o.name);
-    if (o.mp3Kbps) parts.push(rateLabel(o.mp3Kbps)); // an MP3 of a dubbed track
   }
   else if (o.bitrateKbps) parts.push(rateLabel(o.bitrateKbps));
   if (o.height && o.fps > 30) parts.push(o.fps + 'fps');

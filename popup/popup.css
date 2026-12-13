@@ -175,11 +175,12 @@ main { flex: 1; overflow-y: auto; min-height: 120px; }
 .pop {
   position: fixed; z-index: 20; background: var(--pop); border: 1px solid var(--line-2); border-radius: 8px;
   box-shadow: 0 10px 30px rgba(0,0,0,.5); padding: 4px 0; font-size: 12px; max-height: 320px; overflow-y: auto;
-  min-width: 180px;
+  min-width: 180px; max-width: calc(100vw - 12px); /* never wider than the popup */
 }
 .pop .grp { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px 2px; }
 .pop .item { padding: 5px 10px; display: flex; justify-content: space-between; gap: 14px; white-space: nowrap; cursor: pointer; }
-.pop .item .r { color: var(--muted); }
+.pop .item > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* long names end in … */
+.pop .item .r { color: var(--muted); flex-shrink: 0; } /* the size always shows */
 .pop .item.active, .pop .item:hover { background: var(--blue); color: #fff; }
 .pop .item.active .r, .pop .item:hover .r { color: #dbeafe; }
 .pop .item[aria-selected="true"]::before { content: '✓'; margin-right: -6px; }

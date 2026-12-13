@@ -26,7 +26,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v8');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v9');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -116,6 +116,7 @@ setTimeout(() => { document.title = 'E2E Sounds loaded'; }, 500);</script>`);
     '#EXTM3U',
     '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio.m3u8"',
     '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch - dubbed",DEFAULT=NO,URI="audio.m3u8?lang=de"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Português (Brasil) do Sul e do Norte - dubbed-auto",DEFAULT=NO,URI="audio.m3u8?lang=pt"',
     '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="aud"',
     'v360.m3u8',
   ].join('\n') + '\n');

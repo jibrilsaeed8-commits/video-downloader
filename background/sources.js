@@ -66,24 +66,14 @@ function estimate(bitsPerSec, duration) {
 /** Order options: av, video, audio (MP3 first); tallest first, then highest bitrate. */
 function orderOptions(opts) {
   const g = { av: 0, video: 1, audio: 2 };
-  const mainMp3 = (o) => Boolean(o.mp3Kbps && !o.mp3Of);
-  const sorted = opts.sort((a, b) =>
+  // MP3s of the main audio first; MP3s of named tracks (dubbed languages) last, in track order.
+  const rank = (o) => (o.mp3Kbps ? (o.name ? 2 : 0) : 1);
+  return opts.sort((a, b) =>
     (g[a.group] - g[b.group]) ||
-    (mainMp3(b) - mainMp3(a)) ||
+    (a.group === 'audio' ? rank(a) - rank(b) : 0) ||
     ((b.height || 0) - (a.height || 0)) ||
     ((b.fps || 0) - (a.fps || 0)) ||
-    ((b.bitrateKbps || 0) - (a.bitrateKbps || 0)));
-  // An MP3 made from one particular track (a dubbed language) sits right under that track's row.
-  const tied = sorted.filter((o) => o.mp3Of);
-  if (!tied.length) return sorted;
-  const out = [];
-  for (const o of sorted) {
-    if (o.mp3Of) continue;
-    out.push(o);
-    for (const t of tied) if (t.mp3Of === o.id) out.push(t);
-  }
-  for (const t of tied) if (!out.includes(t)) out.push(t);
-  return out;
+    (a.group === 'audio' && a.name && a.mp3Kbps ? 0 : (b.bitrateKbps || 0) - (a.bitrateKbps || 0)));
 }
 
 /**
@@ -428,7 +418,10 @@ function mp3Options(source) {
 function finish(source, settings) {
   if (!source.locked) {
     source.options = collapseSameQuality(source.options);
-    source.options = source.options.concat(mp3Options(source));
+    const mp3 = mp3Options(source);
+    // A dubbed track is offered as its MP3 only: drop the M4A row it was made from.
+    const replaced = new Set(mp3.map((o) => o.mp3Of).filter(Boolean));
+    source.options = source.options.filter((o) => !replaced.has(o.id)).concat(mp3.map(({ mp3Of, ...o }) => o));
   }
   source.options = orderOptions(source.options);
   source.defaultOption = source.locked ? null : pickDefault(source.options, settings.quality, settings.audioQuality);

@@ -29,7 +29,7 @@ export function openListbox(anchor, options, selectedId, onPick) {
       const item = h('div', {
         class: 'item', role: 'option', 'aria-selected': String(o.id === selectedId), 'data-id': o.id,
         onclick: () => { closePopover(); onPick(o.id); },
-      }, h('span', { text: optionLabel(o) }), h('span', { class: 'r', text: sizeLabel(o) }));
+      }, h('span', { text: optionLabel(o), title: optionLabel(o) }), h('span', { class: 'r', text: sizeLabel(o) }));
       items.push(item);
       pop.appendChild(item);
     }

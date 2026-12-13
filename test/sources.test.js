@@ -552,7 +552,7 @@ test('frameTarget: DASH uses its smallest video quality', async () => {
   assert.equal(frameTarget(audioOnly), null);
 });
 
-test('dubbed audio tracks each get one MP3 192 kbps row, right under their M4A row', () => {
+test('dubbed audio tracks are offered as one MP3 192 kbps row each (no M4A row)', () => {
   const info = { ...masterInfo, audioOnly: [
     { url: 'https://cdn.test/aud.m3u8', name: 'en' },
     { url: 'https://cdn.test/de.m3u8', name: 'Deutsch (Deutschland) - dubbed-auto' },
@@ -565,9 +565,9 @@ test('dubbed audio tracks each get one MP3 192 kbps row, right under their M4A r
   assert.deepEqual(rows, [
     'MP3 320', 'MP3 192', 'MP3 128',
     'M4A en',
-    'M4A Deutsch (Deutschland) - dubbed-auto', 'MP3 192 Deutsch (Deutschland) - dubbed-auto',
-    'M4A es-US - dubbed-auto', 'MP3 192 es-US - dubbed-auto',
     'M4A',
+    'MP3 192 Deutsch (Deutschland) - dubbed-auto',
+    'MP3 192 es-US - dubbed-auto',
   ]);
   const de = s.options.find((o) => o.mp3Kbps && o.name && o.name.startsWith('Deutsch'));
   assert.equal(de.hlsVariantUrl, 'https://cdn.test/de.m3u8');

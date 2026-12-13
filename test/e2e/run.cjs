@@ -435,16 +435,22 @@ function streams(file) {
       await popup.close();
       await p.page.close();
     });
-    await check('18. a dubbed audio track has its own MP3 row, and it downloads as MP3', async () => {
+    await check('18. a dubbed audio track is an MP3 row (no M4A), fits the popup, and downloads as MP3', async () => {
       const p = await openPage('dub.html');
       const popup = await openPopup(p.tabId);
       const card = '.card:has(.badge.hls)';
       await popup.waitForSelector(card + ' .split .main', { timeout: 15000 });
       await popup.click(card + ' .select');
       const rows = await popup.$$eval('.pop[role=listbox] .item', (els) => els.map((e) => e.firstChild.textContent));
-      const at = rows.indexOf('M4A · Deutsch - dubbed');
-      expect(at >= 0 && rows[at + 1] === 'MP3 · Deutsch - dubbed · 192 kbps', 'dubbed MP3 row under its M4A row, got: ' + rows.join(' | '));
-      await popup.click('.pop[role=listbox] .item:has-text("MP3 · Deutsch - dubbed · 192 kbps")');
+      expect(rows.includes('MP3 · 192 kbps · Deutsch - dubbed') && !rows.some((r) => /^M4A · (Deutsch|Portugu)/.test(r)),
+        'dubbed tracks should be MP3 rows only, got: ' + rows.join(' | '));
+      const fit = await popup.$eval('.pop[role=listbox]', (pop) => {
+        const p = pop.getBoundingClientRect();
+        const cut = [...pop.querySelectorAll('.item .r')].filter((r) => r.textContent && (r.getBoundingClientRect().right > p.right - 1 || r.scrollWidth > r.clientWidth + 1));
+        return { right: Math.round(p.right), vw: document.documentElement.clientWidth, cut: cut.length };
+      });
+      expect(fit.right <= fit.vw && fit.cut === 0, 'listbox must fit the popup with sizes visible: ' + JSON.stringify(fit));
+      await popup.click('.pop[role=listbox] .item:has-text("MP3 · 192 kbps · Deutsch - dubbed")');
       const before = files().length;
       await popup.click(card + ' .split .main');
       await waitFor(async () => {
