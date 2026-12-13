@@ -15,8 +15,7 @@ const MAIN_MATCH_SECONDS = 2;
 const LOCK_HINTS = {
   ciphered: 'YouTube encrypts these streams. Command-line tools such as yt-dlp can still download them.',
   'encrypted-hls': 'This stream is encrypted and this extension can\'t decrypt it.',
-  'live-dash': 'Live DASH streams aren\'t supported yet.',
-  'live-audio': 'Live audio-only streams aren\'t supported yet.',
+  'live-none': 'This live stream has no quality this extension can record.',
   drm: 'This stream is protected (DRM) and can\'t be downloaded.',
 };
 
@@ -416,24 +415,27 @@ function mp3Options(source) {
   })));
 }
 
+/** A live row: recorded, so no size (an estimate from the window would be tiny, and junk-filtered). */
+const liveRow = (o) => ({ ...o, live: true, sizeBytes: null, sizeIsEstimate: false });
+
 /**
- * A live stream is recorded, not downloaded: keep only its HLS video
+ * A live stream is recorded, not downloaded: keep only its HLS and DASH
  * qualities (a YouTube live card's file formats aren't complete files), mark
  * them live, and drop the duration, which is only the playlist window.
  */
 function makeLive(s) {
   s.duration = null;
-  if (s.locked) return;
-  // No size: an estimate from the playlist window would be tiny (and junk-filtered).
-  s.options = s.options.filter((o) => o.hlsVariantUrl && o.group !== 'audio')
-    .map((o) => ({ ...o, live: true, sizeBytes: null, sizeIsEstimate: false }));
-  if (!s.options.length) s.locked = lockOf('live-audio');
+  if (s.locked || s.probing || s.probeFailed) return;
+  s.options = s.options.filter((o) => o.hlsVariantUrl || o.dashUrl).map(liveRow);
+  if (!s.options.length) s.locked = lockOf('live-none');
 }
 
 function finish(source, settings) {
   if (!source.locked) {
     source.options = collapseSameQuality(source.options);
-    const mp3 = source.live ? [] : mp3Options(source); // a live stream is recorded as video only
+    const mp3 = source.live
+      ? mp3Options(source).filter((o) => o.hlsVariantUrl || o.dashUrl).map(liveRow)
+      : mp3Options(source);
     // A dubbed track is offered as its MP3 only: drop the M4A row it was made from.
     const replaced = new Set(mp3.map((o) => o.mp3Of).filter(Boolean));
     source.options = source.options.filter((o) => !replaced.has(o.id)).concat(mp3.map(({ mp3Of, ...o }) => o));
@@ -626,7 +628,7 @@ export function buildSources(captures, ctx) {
       if (!info.ok || info.kind !== 'dash') { s.probeFailed = true; continue; }
       if (typeof info.duration === 'number') s.duration = info.duration;
       if (info.encrypted) { s.locked = lockOf('drm'); continue; }
-      if (info.live) { s.locked = lockOf('live-dash'); continue; }
+      if (info.live) s.live = true;
       s.options = dashOptions(c.url, info, ctx.language);
       if (!s.options.length) s.probeFailed = true; // no quality this extension can save
       continue;

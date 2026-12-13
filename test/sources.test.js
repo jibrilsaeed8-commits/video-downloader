@@ -522,7 +522,6 @@ test('DASH: protected, live, unprobed and unreadable manifests', () => {
   const drm = dashCard(dashInfo({ encrypted: true, video: [vRep(720)] }), { reveal: true }).sources[0];
   assert.equal(drm.locked.reason, 'drm');
   assert.equal(drm.locked.hint, 'This stream is protected (DRM) and can\'t be downloaded.');
-  assert.equal(dashCard(dashInfo({ live: true, video: [vRep(720)] }), { reveal: true }).sources[0].locked.reason, 'live-dash');
   assert.equal(buildSources([cap({ url: MPD, kind: 'dash' })], ctx({ reveal: true })).sources[0].probing, true);
   assert.equal(dashCard({ ok: false }, { reveal: true }).sources[0].probeFailed, true);
   const odd = vRep(720, { codecs: 'xyz1', mimeType: 'video/x-odd', family: null });
@@ -589,7 +588,7 @@ const liveMasterInfo = (o = {}) => ({
   ...o,
 });
 
-test('live media playlist: unlocked, live, one live option, no duration', () => {
+test('live media playlist: unlocked, live, its video row plus MP3 rows, no duration', () => {
   const u = 'https://live.test/index.m3u8';
   const { sources } = buildSources([cap({ url: u, kind: 'hls', duration: 12 })], ctx({
     hls: { [u]: { ok: true, kind: 'media', duration: 12, encrypted: false, live: true, segments: 3 } },
@@ -599,17 +598,21 @@ test('live media playlist: unlocked, live, one live option, no duration', () => 
   assert.equal(s.locked, null);
   assert.equal(s.live, true);
   assert.equal(s.duration, null);
-  assert.equal(s.options.length, 1);
-  assert.equal(s.options[0].live, true);
+  assert.deepEqual(s.options.map((o) => o.container), ['MP4', 'MP3', 'MP3', 'MP3']);
+  assert.ok(s.options.every((o) => o.live === true && o.sizeBytes == null));
   assert.equal(s.defaultOption, s.options[0].id);
 });
 
-test('live master: video qualities only, no MP3 or M4A rows', () => {
+test('live master: video qualities, the audio track as M4A and MP3 rows, all live', () => {
   const { sources } = buildSources([cap({ url: LIVE_MASTER, kind: 'hls' })], ctx({ hls: { [LIVE_MASTER]: liveMasterInfo() } }));
   const s = sources[0];
   assert.equal(s.live, true);
-  assert.deepEqual(s.options.map((o) => o.height).sort((a, b) => a - b), [360, 720]);
-  assert.ok(s.options.every((o) => o.live === true && o.group !== 'audio' && !o.mp3Kbps));
+  assert.deepEqual(s.options.filter((o) => o.height).map((o) => o.height).sort((a, b) => a - b), [360, 720]);
+  const audio = s.options.filter((o) => o.group === 'audio');
+  assert.deepEqual(audio.map((o) => o.container).sort(), ['M4A', 'MP3', 'MP3', 'MP3']);
+  assert.ok(audio.every((o) => o.hlsVariantUrl === 'https://live.test/aud.m3u8'));
+  assert.ok(s.options.every((o) => o.live === true && o.sizeBytes == null));
+  assert.equal(s.options.find((o) => o.id === s.defaultOption).height, 720);
 });
 
 test('non-live cards say live: false', () => {
@@ -673,7 +676,7 @@ test('twitch live: re-fetched masters and the player\'s own playlists make one c
   // The card keeps the first master's identity, so a rename or a recording stays on it.
   assert.equal(s.id, buildSources([caps[0]], ctx({ hls })).sources[0].id);
   // Its qualities are the newest master's: older signed URLs may have expired.
-  assert.deepEqual(s.options.map((o) => o.height), [1080, 720]);
+  assert.deepEqual(s.options.filter((o) => o.height).map((o) => o.height), [1080, 720]);
   assert.ok(s.options.every((o) => o.hlsVariantUrl.includes('/3-')));
 });
 
@@ -691,24 +694,37 @@ test('live masters of two different channels stay two cards', () => {
   assert.equal(sources.length, 2);
 });
 
-test('live audio-only stream stays locked with a hint', () => {
+test('live audio-only stream (radio) records as M4A or MP3', () => {
   const u = 'https://live.test/radio.m3u8';
   const { sources } = buildSources([cap({ url: u, kind: 'hls' })], ctx({ hls: { [u]: liveMasterInfo({
     variants: [{ url: 'https://live.test/r.m3u8', bandwidth: 128_000, codecs: 'mp4a.40.2' }], audioOnly: [],
   }) } }));
-  assert.equal(sources[0].locked.reason, 'live-audio');
-  assert.match(sources[0].locked.hint, /audio-only/);
+  const s = sources[0];
+  assert.equal(s.locked, null);
+  assert.deepEqual(s.options.map((o) => o.container).sort(), ['M4A', 'MP3', 'MP3', 'MP3']);
+  assert.ok(s.options.every((o) => o.live && o.hlsVariantUrl === 'https://live.test/r.m3u8'));
 });
 
-test('live DASH stays locked with its own hint; encrypted live HLS stays encrypted', () => {
+test('live DASH records: live rows from the manifest, MP3 too', () => {
+  const s = dashCard(dashInfo({ live: true, duration: null, video: [vRep(360), vRep(720)], audio: [aRep(1)] })).sources[0];
+  assert.equal(s.locked, null);
+  assert.equal(s.live, true);
+  assert.equal(s.duration, null);
+  assert.ok(s.options.length > 0);
+  assert.ok(s.options.every((o) => o.live === true && o.dashUrl === MPD && o.sizeBytes == null));
+  assert.equal(s.options.filter((o) => o.mp3Kbps).length, 3);
+  assert.equal(s.options.find((o) => o.id === s.defaultOption).height, 720);
+});
+
+test('a live DASH manifest with no usable quality is unreadable; encrypted live HLS stays encrypted', () => {
   const d = 'https://live.test/m.mpd', e = 'https://live.test/enc.m3u8';
   const { sources } = buildSources([cap({ url: d, kind: 'dash' }), cap({ url: e, kind: 'hls' })], ctx({ hls: {
-    [d]: { ok: true, kind: 'dash', live: true, encrypted: false, duration: null, video: [], audio: [], hosts: [] },
+    [d]: { ok: true, kind: 'dash', live: true, encrypted: false, duration: null, video: [vRep(720, { codecs: 'xyz1', mimeType: 'video/x-odd', family: null })], audio: [], hosts: [] },
     [e]: { ok: true, kind: 'media', duration: 10, encrypted: true, live: true, segments: 5 },
   } }));
   const byKind = Object.fromEntries(sources.map((s) => [s.kind, s.locked]));
-  assert.equal(byKind.dash.reason, 'live-dash');
-  assert.equal(byKind.dash.hint, "Live DASH streams aren't supported yet.");
+  assert.equal(byKind.dash, null);
+  assert.equal(sources.find((x) => x.kind === 'dash').probeFailed, true);
   assert.equal(byKind.hls.reason, 'encrypted-hls');
 });
 

@@ -10,7 +10,7 @@
  *   hls.cancel     — abort an in-progress job (fetch or mux phase)
  *   hls.revoke     — release a finished blob URL once the browser saved it
  *   hls.status     — reply {ok, active: [requestId…]} (the SW fails jobs missing here)
- *   rec.start      — start recording a live HLS stream; replies at once, ends with hls.finished
+ *   rec.start      — start recording a live HLS or DASH stream; replies at once, ends with hls.finished
  *   rec.stop       — save the recording's last part and end it
  *   file.download  — fetch one direct file into a blob (for servers that refuse
  *                    chrome.downloads without the site's Referer); reports
@@ -27,7 +27,7 @@
 
 import { parseM3U8 } from './m3u8-parser.js';
 import { fetchMediaPlaylist, downloadSegments, isAbort, fetchBytes } from './hls-downloader.js';
-import { mpdSegments, splitRanges } from './mpd-parser.js';
+import { mpdSegments, mpdLiveSegments, splitRanges } from './mpd-parser.js';
 import { isFromServiceWorker } from './sender-check.js';
 import { readIntoBlob } from './blob-reader.js';
 import { outputFor } from './job-output.js';
@@ -118,13 +118,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (type === 'rec.start') {
-    const { requestId, videoUrl, audioUrl } = message;
-    if (typeof requestId !== 'string' || typeof videoUrl !== 'string'
+    const { requestId } = message;
+    const src = recordingSource(message);
+    if (typeof requestId !== 'string' || !src
       || activeDownloads.has(requestId) || recordings.has(requestId)) {
       sendResponse({ ok: false, error: 'bad rec.start request' });
       return false;
     }
-    startRecording(requestId, videoUrl, typeof audioUrl === 'string' ? audioUrl : null, partLimits(message.limits));
+    startRecording(requestId, src, {
+      limits: partLimits(message.limits),
+      mp3: mp3Request(message),
+      audioOnly: message.audioOnly === true,
+      container: typeof message.container === 'string' ? message.container : null,
+      fromStart: message.fromStart === true,
+    });
     sendResponse({ ok: true, started: true });
     return false;
   }
@@ -468,21 +475,65 @@ function wakeableSleep(ms, wake) {
   });
 }
 
-function startRecording(requestId, videoUrl, audioUrl, limits) {
+/**
+ * What a rec.start message records: `{dash: false, video, audio}` (HLS
+ * playlist URLs) or `{dash: true, url, video, audio}` (the manifest and its
+ * quality keys). An MP3 recording takes one track only. Null when malformed.
+ */
+function recordingSource(message) {
+  const str = (v) => (typeof v === 'string' && v ? v : null);
+  const one = Boolean(mp3Request(message));
+  if (str(message.dashUrl)) {
+    const v = str(message.dashVideo);
+    const a = str(message.dashAudio);
+    if (!v && !a) return null;
+    return { dash: true, url: message.dashUrl, video: v || a, audio: v && !one ? a : null };
+  }
+  if (!str(message.videoUrl)) return null;
+  return { dash: false, video: message.videoUrl, audio: one ? null : str(message.audioUrl) };
+}
+
+/** Fetch a live playlist or manifest as text, given up after PLAYLIST_DEADLINE_MS. */
+async function fetchLiveText(url, signals, what) {
+  const d = deadlineSignal(signals, PLAYLIST_DEADLINE_MS);
+  try {
+    const buf = await fetchBytes(url, { signal: d.signal, credentials: 'omit', cache: 'no-store' }, { what, retries: 1 });
+    return new TextDecoder().decode(buf);
+  } finally { d.clear(); }
+}
+
+/**
+ * A live DASH "playlist" per quality key. Both tracks read one manifest, fetched
+ * again once it is older than its minimumUpdatePeriod (kept between 1 and 10 s).
+ */
+function dashPlaylists(mpdUrl, signal) {
+  let text = null;
+  let at = 0;
+  let maxAge = 2000;
+  return async (key, stopSignal) => {
+    if (!text || Date.now() - at >= maxAge) {
+      text = await fetchLiveText(mpdUrl, [signal, stopSignal], 'Manifest');
+      at = Date.now();
+    }
+    const parsed = mpdLiveSegments(text, mpdUrl, key);
+    maxAge = Math.min(10, Math.max(1, parsed.updateSeconds || 2)) * 1000;
+    return parsed;
+  };
+}
+
+function startRecording(requestId, src, { limits, mp3, audioOnly, container, fromStart }) {
   const ctrl = new AbortController();
   const { signal } = ctrl;
   const send = (msg) => chrome.runtime.sendMessage({ requestId, ...msg });
+  const output = (tag) => outputFor({ tag, audioOnly: audioOnly || Boolean(mp3), mp3, container, dash: src.dash });
   const rec = createRecorder({
-    videoUrl, audioUrl, limits, signal,
+    videoUrl: src.video, audioUrl: src.audio, limits, signal,
+    startWindow: fromStart ? Infinity : undefined,
     sleep: wakeableSleep,
-    async fetchPlaylist(url, stopSignal) {
-      const d = deadlineSignal([signal, stopSignal], PLAYLIST_DEADLINE_MS);
-      try {
-        const buf = await fetchBytes(url, { signal: d.signal, credentials: 'omit', cache: 'no-store' }, { what: 'Playlist', retries: 1 });
-        const parsed = parseM3U8(new TextDecoder().decode(buf), url);
-        if (parsed.kind !== 'media') throw new Error('not a media playlist');
-        return parsed;
-      } finally { d.clear(); }
+    fetchPlaylist: src.dash ? dashPlaylists(src.url, signal) : async (url, stopSignal) => {
+      const parsed = parseM3U8(await fetchLiveText(url, [signal, stopSignal], 'Playlist'), url);
+      if (parsed.kind !== 'media') throw new Error('not a media playlist');
+      return parsed;
     },
     async fetchPiece(seg, stopSignal) {
       const headers = {};
@@ -493,7 +544,7 @@ function startRecording(requestId, videoUrl, audioUrl, limits) {
         return await fetchBytes(seg.url, { signal: d.signal, credentials: 'omit', headers }, { what: 'Segment', retries: 2 });
       } finally { d.clear(); }
     },
-    joinPart: ({ video, audio, n }) => withFfmpeg(() => joinLivePart(requestId, video, audio, n, signal)),
+    joinPart: ({ video, audio, n }) => withFfmpeg(() => joinLivePart(requestId, video, audio, n, signal, output, mp3)),
     onProgress: (p) => { send({ type: 'rec.progress', ...p }).catch(() => {}); },
     onPart({ part, blob, last }) {
       const blobUrl = URL.createObjectURL(blob);
@@ -512,16 +563,17 @@ function startRecording(requestId, videoUrl, audioUrl, limits) {
 }
 
 /**
- * Join one part's video (and separate audio) into an MP4. The track blobs are
- * mounted read-only (WORKERFS), so only the output takes ffmpeg memory;
- * builds without WORKERFS copy them in instead. Run under the ffmpeg lock.
+ * Join one part's main track (and separate audio) into the output file: the
+ * option's container, or an MP3. The track blobs are mounted read-only
+ * (WORKERFS), so only the output takes ffmpeg memory; builds without WORKERFS
+ * copy them in instead. Run under the ffmpeg lock.
  */
-async function joinLivePart(requestId, video, audio, n, signal) {
+async function joinLivePart(requestId, video, audio, n, signal, output, mp3) {
   const ffmpeg = await getFFmpeg();
   if (signal.aborted) throw new Error('cancelled');
   const tag = 'r' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8) + '_' + n;
   const dir = '/' + tag;
-  const out = tag + '.mp4';
+  const { file: out, type, adtsToAsc } = output(tag);
   const blobs = [{ name: 'v', data: video }];
   if (audio) blobs.push({ name: 'a', data: audio });
   let mounted = false;
@@ -536,10 +588,15 @@ async function joinLivePart(requestId, video, audio, n, signal) {
     // -copyts + make_zero: the part starts at 0:00 and audio keeps its offset to the video.
     const args = ['-copyts', '-i', dir + '/v'];
     if (audio) args.push('-i', dir + '/a', '-map', '0:v:0?', '-map', '1:a:0');
-    args.push('-c', 'copy', '-bsf:a', 'aac_adtstoasc', '-avoid_negative_ts', 'make_zero', out);
+    if (mp3) args.push(...mp3Args(mp3));
+    else {
+      args.push('-c', 'copy');
+      if (adtsToAsc) args.push('-bsf:a', 'aac_adtstoasc');
+    }
+    args.push('-avoid_negative_ts', 'make_zero', out);
     await execAbortable(ffmpeg, args, signal);
     const bytes = toBytes(await ffmpeg.readFile(out));
-    return new Blob([bytes], { type: 'video/mp4' });
+    return new Blob([bytes], { type });
   } finally {
     if (isLive(ffmpeg)) {
       if (mounted) { try { await ffmpeg.unmount(dir); } catch { /* gone */ } }

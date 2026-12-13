@@ -18,6 +18,9 @@
 //   /live.html      a live stream: livem.m3u8?id=… (360p + separate audio)
 //                   whose 3-piece window advances one 2 s piece every 2 s from
 //                   the first request for that id; /live-end?id=… ends it
+//   /livedash.html  the DASH stream played live: livedash.mpd?id=… is dynamic
+//                   (numbered template, manifest clock) until its 15 pieces
+//                   have played or /live-end?id=… ends it, then static
 //   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
 //   a couple of seconds (time to close the popup / clear the list).
 
@@ -150,6 +153,27 @@ function liveMaster(id) {
     `live.m3u8?id=${id}&t=v`].join('\n') + '\n';
 }
 
+/** A live DASH manifest over the DASH fixture's pieces, on the same clock as the live playlists. */
+function liveDash(id) {
+  if (!liveStart.has(id)) liveStart.set(id, Date.now());
+  const start = liveStart.get(id);
+  const ended = liveEnded.has(id) || Date.now() - start > LIVE_PIECES * 2000 + 4000;
+  const head = ended ? 'type="static" mediaPresentationDuration="PT30S"'
+    : `type="dynamic" availabilityStartTime="${new Date(start).toISOString()}" timeShiftBufferDepth="PT6S" minimumUpdatePeriod="PT2S"`;
+  const tpl = (ts, d) => `<SegmentTemplate timescale="${ts}" duration="${d}" startNumber="1" `
+    + 'initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number%05d$.m4s"/>';
+  return `<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" ${head}><Period id="0" start="PT0S">
+<AdaptationSet contentType="video" mimeType="video/mp4">${tpl(12800, 25600)}
+<Representation id="0" codecs="avc1.42c01e" bandwidth="600000" width="640" height="360"/></AdaptationSet>
+<AdaptationSet contentType="audio" mimeType="audio/mp4" lang="en">${tpl(44100, 88200)}
+<Representation id="2" codecs="mp4a.40.2" bandwidth="96000"/></AdaptationSet>
+</Period></MPD>`;
+}
+
+const LIVE_DASH_PAGE = `<!doctype html><title>E2E LiveDash</title><p>E2E LiveDash</p>
+<script>window.liveId=Math.random().toString(36).slice(2);fetch('livedash.mpd?id='+liveId).then(r=>r.text()).finally(()=>{document.title='E2E LiveDash loaded'});</script>`;
+
 const TYPES = {
   '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4',
   '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment', '.m4v': 'video/mp4', '.mp3': 'audio/mpeg',
@@ -160,6 +184,16 @@ function serve() {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const name = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
+    if (name === 'livedash.html') {
+      res.writeHead(200, { 'content-type': TYPES['.html'] });
+      res.end(LIVE_DASH_PAGE);
+      return;
+    }
+    if (name === 'livedash.mpd') {
+      res.writeHead(200, { 'content-type': TYPES['.mpd'], 'cache-control': 'no-store' });
+      res.end(liveDash(u.searchParams.get('id') || ''));
+      return;
+    }
     if (name === 'livem.m3u8' || name === 'live.m3u8' || name === 'live-end') {
       const id = u.searchParams.get('id') || '';
       if (name === 'live-end') liveEnded.add(id);

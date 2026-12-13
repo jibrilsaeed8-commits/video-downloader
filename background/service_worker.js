@@ -529,8 +529,16 @@ const queue = createQueue({
       const reply = await chrome.runtime.sendMessage({
         type: 'rec.start',
         requestId: job.id,
-        videoUrl: job.option.hlsVariantUrl,
+        videoUrl: job.option.hlsVariantUrl || null,
         audioUrl: job.option.hlsAudioUrl || null,
+        dashUrl: job.option.dashUrl || null,
+        dashVideo: job.option.dashVideo || null,
+        dashAudio: job.option.dashAudio || null,
+        container: job.option.container || null,
+        audioOnly: job.option.group === 'audio',
+        mp3Kbps: job.option.mp3Kbps || null,
+        title: (job.meta && job.meta.name) || '',
+        fromStart: Boolean((await getSettings()).liveFromStart),
         limits: debugLivePartLimits || null,
       });
       if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the recording');

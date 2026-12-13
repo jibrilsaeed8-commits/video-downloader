@@ -7,6 +7,7 @@ test('empty input gives defaults', () => {
   assert.deepEqual(DEFAULT_SETTINGS, {
     folder: '', saveAs: false, notify: true, maxConcurrent: 3, chunks: 4,
     quality: '1080', audioQuality: '192', sort: 'smart', hideJunk: true, keepHistory: true, showFinished: true,
+    liveFromStart: false,
   });
 });
 
@@ -51,4 +52,9 @@ test('audioQuality: MP3 bitrate, default 192, numbers from the select accepted',
   assert.equal(normalizeSettings({ settings: { audioQuality: 320 } }).audioQuality, '320');
   assert.equal(normalizeSettings({ settings: { audioQuality: '128' } }).audioQuality, '128');
   assert.equal(normalizeSettings({ settings: { audioQuality: '999' } }).audioQuality, '192');
+});
+
+test('liveFromStart is a boolean, off by default', () => {
+  assert.equal(normalizeSettings({ liveFromStart: true }).liveFromStart, true);
+  assert.equal(normalizeSettings({ liveFromStart: 'yes' }).liveFromStart, false);
 });

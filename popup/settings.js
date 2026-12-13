@@ -49,6 +49,7 @@ export async function mount(container, api) {
       h('div', { class: 'hint', style: 'margin-left:0', text: 'Inside your browser’s Downloads folder.' }),
       check('saveAs', 'Ask where to save each time'),
       check('notify', 'Notify when a download finishes'),
+      check('liveFromStart', 'Record live streams from the oldest part still available'),
       select('maxConcurrent', 'Downloads at once', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])),
       select('chunks', 'Parallel chunks per stream', [1, 2, 4, 6, 8, 12, 16].map((n) => [n, String(n)]))),
     h('div', { class: 'sec' },

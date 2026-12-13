@@ -488,7 +488,7 @@ function streams(file) {
     const newestFiles = (n) => files().map((f) => path.join(dlDir, f))
       .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs).slice(0, n);
     const lastHistory = async () => (await sw.evaluate(() => chrome.storage.local.get('history'))).history[0];
-    async function startRecording(popup) {
+    async function startRecording(popup, card = '.card:has(.badge.hls)') {
       // Every live.html is the same stream address: the card may still show the last recording.
       await popup.waitForSelector(card, { timeout: 20000 }).catch(() => {});
       const again = await popup.$(card + ' button.link-btn:text("Again")');
@@ -500,7 +500,7 @@ function streams(file) {
       await waitFor(async () => /Recording/.test(await popup.$eval(card, (c) => c.innerText).catch(() => '')), 15000, '● Recording')
         .catch(async (e) => { throw new Error(e.message + ' — card: ' + (await popup.$eval(card, (c) => c.innerText.replace(/\s+/g, ' ')).catch(() => '?'))); });
     }
-    async function recordedSeconds(popup, secs) {
+    async function recordedSeconds(popup, secs, card = '.card:has(.badge.hls)') {
       await waitFor(async () => {
         const m = /Recording (\d+):(\d+)/.exec(await popup.$eval(card, (c) => c.innerText).catch(() => ''));
         return m && Number(m[1]) * 60 + Number(m[2]) >= secs;
@@ -587,6 +587,47 @@ function streams(file) {
       } finally {
         await sw.evaluate(() => chrome.storage.local.remove('debugLivePartLimits'));
       }
+    });
+
+    await check('23. live DASH: Record, Stop, one MP4 with video + audio', async () => {
+      const dcard = '.card:has(.badge.dash)';
+      const lp = await openPage('livedash.html');
+      const popup = await openPopup(lp.tabId);
+      const t0 = Date.now();
+      const before = files().length;
+      await startRecording(popup, dcard);
+      await recordedSeconds(popup, 4, dcard);
+      await popup.click(dcard + ' button:text("Stop")');
+      const h = await waitLiveSaved(t0);
+      expect(/\.mp4$/.test(h.filename), 'saved as ' + h.filename);
+      await waitFor(() => files().length > before, 10000, 'recording on disk');
+      const s = streams(newestFiles(1)[0]);
+      expect(s.includes('video') && s.includes('audio'), 'expected video+audio, got ' + s.join(','));
+      await popup.close();
+      await lp.page.close();
+    });
+
+    await check('24. Record as MP3 saves a live stream as an MP3', async () => {
+      const lp = await openPage('live.html');
+      const popup = await openPopup(lp.tabId);
+      const t0 = Date.now();
+      const before = files().length;
+      await popup.waitForSelector(card, { timeout: 20000 }).catch(() => {});
+      const again = await popup.$(card + ' button.link-btn:text("Again")');
+      if (again) await again.click();
+      await popup.waitForSelector(card + ' .split .more', { timeout: 20000 });
+      await popup.click(card + ' .split .more');
+      await popup.click('.pop[role=menu] .item:has-text("Record as MP3")');
+      await recordedSeconds(popup, 4);
+      await popup.click(card + ' button:text("Stop")');
+      const h = await waitLiveSaved(t0);
+      expect(/\.mp3$/.test(h.filename), 'saved as ' + h.filename);
+      await waitFor(() => files().length > before, 10000, 'MP3 on disk');
+      const f = newestFiles(1)[0];
+      const codec = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', f]).stdout.toString().trim();
+      expect(codec === 'mp3', 'expected one MP3 track, got ' + codec);
+      await popup.close();
+      await lp.page.close();
     });
 
     await check('22. a stream download finishes while a recording runs', async () => {

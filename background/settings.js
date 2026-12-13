@@ -16,12 +16,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hideJunk: true,
   keepHistory: true,
   showFinished: true,
+  /** Live recordings start from the oldest piece the stream still lists, not the live edge. */
+  liveFromStart: false,
 });
 
 const QUALITIES = ['highest', '1080', '720', '480'];
 const AUDIO_QUALITIES = ['320', '192', '128'];
 const SORTS = ['smart', 'newest', 'oldest'];
-const BOOLS = ['saveAs', 'notify', 'hideJunk', 'keepHistory', 'showFinished'];
+const BOOLS = ['saveAs', 'notify', 'hideJunk', 'keepHistory', 'showFinished', 'liveFromStart'];
 const LEGACY_KEYS = ['folder', 'concurrency', 'saveAs'];
 
 function clampInt(v, lo, hi, dflt) {

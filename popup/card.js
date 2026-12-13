@@ -156,6 +156,12 @@ export function renderCard(source, view, ctx) {
     const more = h('button', { class: 'more', title: 'More', 'aria-label': 'More download options', 'aria-haspopup': 'menu', text: '▾' });
     more.addEventListener('click', () => openMenu(more, source.live ? [
       { label: 'Record', onClick: () => a.download(source, option.id, 'av', false) },
+      {
+        label: 'Record as MP3',
+        disabled: !source.options.some((o) => o.mp3Kbps),
+        title: source.options.some((o) => o.mp3Kbps) ? 'quality set in Settings' : 'this stream has no sound',
+        onClick: () => a.download(source, option.id, 'audio', false),
+      },
       'sep',
       { label: 'Copy URL', onClick: () => a.copy(optionUrl(source, option)) },
       { label: view.detailsOpen ? 'Hide details' : 'Details', hint: 'format, source', onClick: () => a.toggleDetails(source.id) },
