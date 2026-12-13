@@ -308,19 +308,33 @@ const SAME_VIDEO_SECONDS = 1;
 /**
  * Some sites publish one master playlist per quality (each with a single
  * variant). Fold probed, usable HLS cards of the same length into the first
- * one, so the video is one card with a quality list. Mutates `groups`.
+ * one, so the video is one card with a quality list. Hint groups (streams only
+ * named in page scripts) never become that card: they may only add their
+ * qualities to a real one, and are then removed whether they matched or not.
+ * Mutates `groups`.
  */
 function mergeSameVideoHls(groups) {
-  const primaries = [];
-  for (const [key, s] of groups) {
-    if (s.kind !== 'hls' || s.locked || s.probing || s.probeFailed || !s.options.length) continue;
-    if (typeof s.duration !== 'number') continue;
-    const into = primaries.find((p) => Math.abs(p.duration - s.duration) <= SAME_VIDEO_SECONDS);
-    if (!into) { primaries.push(s); continue; }
+  const usable = (s) => s.kind === 'hls' && !s.locked && !s.probing && !s.probeFailed
+    && s.options.length > 0 && typeof s.duration === 'number';
+  const sameLength = (s) => primaries.find((p) => Math.abs(p.duration - s.duration) <= SAME_VIDEO_SECONDS);
+  const fold = (into, s) => {
     for (const o of s.options) if (!into.options.some((x) => x.id === o.id)) into.options.push(o);
     for (const u of s.urls) if (!into.urls.includes(u)) into.urls.push(u);
     if (!into.thumbnail && s.thumbnail) into.thumbnail = s.thumbnail;
     into.foundAt = Math.min(into.foundAt, s.foundAt);
+  };
+  const primaries = [];
+  for (const [key, s] of groups) {
+    if (s._hint || !usable(s)) continue;
+    const into = sameLength(s);
+    if (!into) { primaries.push(s); continue; }
+    fold(into, s);
+    groups.delete(key);
+  }
+  for (const [key, s] of groups) {
+    if (!s._hint) continue;
+    const into = usable(s) && sameLength(s);
+    if (into) fold(into, s);
     groups.delete(key);
   }
 }
@@ -346,10 +360,11 @@ export function buildSources(captures, ctx) {
         site: hostOf(c.pageUrl || ''), favicon: ctx.favicon || null,
         options: [], defaultOption: null, locked: null, noSound: false,
         probing: false, probeFailed: false,
-        foundAt: c.foundAt || 0, urls: [], _ciphered: 0, _live: false,
+        foundAt: c.foundAt || 0, urls: [], _ciphered: 0, _live: false, _hint: true,
       });
     }
     const s = groups.get(key);
+    if (c.hint !== true) s._hint = false; // a hint group: every capture is a hint
     s.foundAt = Math.min(s.foundAt, c.foundAt || s.foundAt);
     if (!s.thumbnail && c.thumbnail) s.thumbnail = c.thumbnail;
     if (!s.frame && c.frame) s.frame = c.frame;
@@ -360,12 +375,16 @@ export function buildSources(captures, ctx) {
   };
 
   // Variant URLs of every probed master: their media playlists fold in.
+  // A hint master's variants fold away only other hints: a media playlist the
+  // player really loaded keeps its own card.
   const variantUrls = new Set();
+  const hintVariantUrls = new Set();
   for (const c of captures) {
     const info = c.kind === 'hls' && hlsInfo[c.url];
     if (info && info.ok && info.kind === 'master') {
-      for (const v of info.variants) variantUrls.add(dedupKey(v.url));
-      for (const a of info.audioOnly || []) variantUrls.add(dedupKey(a.url));
+      const into = c.hint === true ? hintVariantUrls : variantUrls;
+      for (const v of info.variants) into.add(dedupKey(v.url));
+      for (const a of info.audioOnly || []) into.add(dedupKey(a.url));
     }
   }
 
@@ -390,7 +409,7 @@ export function buildSources(captures, ctx) {
 
     if (c.kind === 'hls') {
       const k = dedupKey(c.url);
-      if (variantUrls.has(k)) continue;
+      if (variantUrls.has(k) || (c.hint === true && hintVariantUrls.has(k))) continue;
       const s = base('hls:' + k, 'hls', c);
       const info = hlsInfo[c.url];
       if (!info) { s.probing = true; continue; }
@@ -435,7 +454,7 @@ export function buildSources(captures, ctx) {
     if (!s.title) s.title = pageTitle || 'Video';
     if (ctx.renames && ctx.renames[s.id]) s.customName = ctx.renames[s.id];
     finish(s, settings);
-    delete s._ciphered; delete s._live; delete s.key;
+    delete s._ciphered; delete s._live; delete s._hint; delete s.key;
 
     const userHidden = ctx.hidden && ctx.hidden.has(s.id);
     const junk = settings.hideJunk && isJunk(s, ctx.mainVideo);
