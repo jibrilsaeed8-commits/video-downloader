@@ -291,6 +291,10 @@ async function init() {
   document.addEventListener('keydown', acted, { capture: true, once: true });
 
   connect();
+  // A recording's timer ticks every second between the recorder's reports.
+  setInterval(() => {
+    if ([...state.jobs.values()].some((j) => j.state === 'recording' && !j.stopping)) render();
+  }, 1000);
 }
 
 init();

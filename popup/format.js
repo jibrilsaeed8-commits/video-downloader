@@ -57,21 +57,41 @@ export function sizeLabel(o) {
 /** HLS and DASH jobs report pieces done / pieces total; other jobs report bytes. */
 const countsPieces = (job) => job.kind === 'hls' || job.kind === 'dash';
 
-/** "● Recording 12:34 · 210 MB · part 2" */
-function recordingText(job) {
-  if (job.stopping) return 'Saving…';
+/** Longest the timer runs on past the last progress update (a stalled stream stops it). */
+const TIMER_RUN_ON_SECONDS = 10;
+
+/**
+ * A recording's line, in pieces the card styles apart. The recorder reports
+ * its length every few seconds; in between, the timer runs on from the last
+ * report (`progress.at`), so it ticks every second. `atLeast` is what the
+ * timer showed last: a report a little behind it doesn't step it back.
+ * @returns {{saving: boolean, seconds: number, time: string, meta: string}}
+ */
+export function recordingParts(job, now = Date.now(), atLeast = 0) {
   const p = job.progress || {};
-  let t = '● Recording ' + formatDuration(p.seconds || 0);
-  if (p.bytes) t += ' · ' + humanSize(p.bytes);
-  if (p.part > 1) t += ' · part ' + p.part;
-  return t;
+  let seconds = p.seconds || 0;
+  if (!job.stopping && typeof p.at === 'number') {
+    seconds += Math.min(TIMER_RUN_ON_SECONDS, Math.max(0, (now - p.at) / 1000));
+  }
+  seconds = Math.floor(job.stopping ? seconds : Math.max(seconds, atLeast));
+  const time = formatDuration(seconds);
+  if (job.stopping) return { saving: true, seconds, time, meta: '' };
+  const meta = [p.bytes ? humanSize(p.bytes) : '', p.part > 1 ? 'part ' + p.part : ''].filter(Boolean).join(' · ');
+  return { saving: false, seconds, time, meta };
+}
+
+/** "● Recording 12:34 · 210 MB · part 2", or "Saving recording · 12:34" after Stop. */
+function recordingText(job, now) {
+  const r = recordingParts(job, now);
+  if (r.saving) return 'Saving recording · ' + r.time;
+  return '● Recording ' + r.time + (r.meta ? ' · ' + r.meta : '');
 }
 
 /** Text under a card's progress bar. */
-export function progressText(job) {
+export function progressText(job, now = Date.now()) {
   const p = job.progress || {};
   switch (job.state) {
-    case 'recording': return recordingText(job);
+    case 'recording': return recordingText(job, now);
     case 'queued': return 'Waiting…';
     case 'muxing': {
       if (!(job.option && job.option.mp3Kbps)) return 'Muxing…';

@@ -302,7 +302,7 @@ export function createQueue(deps) {
   async function handleRecProgress(msg) {
     const job = await getJob(msg.requestId);
     if (!job || job.kind !== 'live' || job.state !== 'recording') return;
-    job.progress = { seconds: msg.seconds || 0, bytes: msg.bytes || 0, part: msg.part || 0 };
+    job.progress = { seconds: msg.seconds || 0, bytes: msg.bytes || 0, part: msg.part || 0, at: Date.now() };
     await save(job);
   }
 

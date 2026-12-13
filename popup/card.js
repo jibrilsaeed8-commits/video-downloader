@@ -8,7 +8,7 @@ import { openListbox } from './listbox.js';
 import { openMenu } from './menu.js';
 import {
   formatDuration, optionShort, optionLabel, sizeLabel, humanSize,
-  progressText, progressFraction,
+  progressText, progressFraction, recordingParts,
 } from './format.js';
 
 const BADGES = { fmt: 'FMT', hls: 'HLS', file: 'FILE', dash: 'DASH' };
@@ -203,8 +203,24 @@ export function patchProgress(root, job, suffix = '') {
     bar.classList.toggle('indet', frac == null);
     bar.firstChild.style.width = frac == null ? '' : Math.round(frac * 100) + '%';
   }
+  if (text && job.kind === 'live') { patchRecording(text, job, suffix); return; }
   const prefix = job.option && job.option.mp3Kbps ? '' : job.mode === 'audio' ? 'Audio · ' : '';
   if (text) text.textContent = prefix + progressText(job) + suffix;
+}
+
+/** Seconds each recording's timer showed last, so it never steps back. */
+const shownSeconds = new Map();
+
+/** "● Recording 12:34 · 210 MB": a red dot, the time in bold, the rest quiet. */
+function patchRecording(text, job, suffix) {
+  const r = recordingParts(job, Date.now(), shownSeconds.get(job.id) || 0);
+  shownSeconds.set(job.id, r.seconds);
+  text.classList.toggle('saving', r.saving);
+  text.replaceChildren(...(r.saving
+    ? ['Saving recording · ', h('b', { class: 'rec-time', text: r.time })]
+    : [h('span', { class: 'rec-dot', text: '●' }), ' Recording ', h('b', { class: 'rec-time', text: r.time }),
+      r.meta ? h('span', { class: 'rec-meta', text: ' · ' + r.meta }) : null]),
+  suffix ? h('span', { class: 'rec-meta', text: suffix }) : null);
 }
 
 /** True when starting this option should ask first (very large HLS). */

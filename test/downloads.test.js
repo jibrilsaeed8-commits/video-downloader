@@ -430,9 +430,13 @@ test('a recording takes no slot and no ffmpeg turn: a stream download still star
 test('recording progress updates the job', async () => {
   const { q } = setup();
   const job = await q.enqueue(live(1));
+  const before = Date.now();
   await q.handleRecProgress({ requestId: job.id, seconds: 12, bytes: 3000, part: 1 });
   const [j] = await q.listActive();
-  assert.deepEqual(j.progress, { seconds: 12, bytes: 3000, part: 1 });
+  const { at, ...rest } = j.progress;
+  assert.deepEqual(rest, { seconds: 12, bytes: 3000, part: 1 });
+  // When it arrived: the popup's timer runs on from there.
+  assert.ok(at >= before && at <= Date.now(), 'progress.at is the time of the update');
 });
 
 test('parts save without Save As; the browser download ending revokes the blob', async () => {

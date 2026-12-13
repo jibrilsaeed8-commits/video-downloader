@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction } from '../popup/format.js';
+import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction, recordingParts } from '../popup/format.js';
 
 test('humanSize', () => {
   assert.equal(humanSize(1536), '1.5 KB');
@@ -84,6 +84,22 @@ test('recording text: time, size, then the part once a part was saved', () => {
   assert.equal(progressText(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 1 })), '● Recording 12:34 · 210 MB');
   assert.equal(progressText(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 2 })), '● Recording 12:34 · 210 MB · part 2');
   assert.equal(progressText(job({ seconds: 0, bytes: 0, part: 0 })), '● Recording 0:00');
-  assert.equal(progressText(job({ seconds: 5, bytes: 9, part: 1 }, { stopping: true })), 'Saving…');
+  assert.equal(progressText(job({ seconds: 5, bytes: 9, part: 1 }, { stopping: true })), 'Saving recording · 0:05');
   assert.equal(progressFraction(job({ seconds: 754, bytes: 1, part: 1 })), null);
+});
+
+test('recording timer runs on between progress updates, up to 10 s', () => {
+  const job = { kind: 'live', state: 'recording', progress: { seconds: 40, bytes: 0, part: 0, at: 1000 } };
+  assert.equal(progressText(job, 1000), '● Recording 0:40');
+  assert.equal(progressText(job, 4400), '● Recording 0:43');
+  assert.equal(progressText(job, 61000), '● Recording 0:50'); // no update for a minute: stops at +10 s
+  assert.equal(progressText({ ...job, stopping: true }, 4400), 'Saving recording · 0:40');
+});
+
+test('recording parts: time, details and saving apart, for the card to style', () => {
+  const job = { kind: 'live', state: 'recording', progress: { seconds: 754, bytes: 210 * 1024 * 1024, part: 2, at: 0 } };
+  assert.deepEqual(recordingParts(job, 0), { saving: false, seconds: 754, time: '12:34', meta: '210 MB · part 2' });
+  assert.deepEqual(recordingParts({ ...job, stopping: true }, 0), { saving: true, seconds: 754, time: '12:34', meta: '' });
+  // A report a little behind what the timer already showed doesn't step it back.
+  assert.equal(recordingParts(job, 0, 757).time, '12:37');
 });

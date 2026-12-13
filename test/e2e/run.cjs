@@ -521,7 +521,23 @@ function streams(file) {
       const before = files().length;
       await startRecording(popup);
       await recordedSeconds(popup, 4);
+      // The timer is bold and ticks a second at a time, never back.
+      expect(await popup.$eval(card + ' .rec-time', (b) => getComputedStyle(b).fontWeight) === '700', 'timer is bold');
+      const seen = [];
+      for (let i = 0; i < 14; i++) {
+        const [m, sec] = (await popup.$eval(card + ' .rec-time', (b) => b.textContent)).split(':').map(Number);
+        if (seen[seen.length - 1] !== m * 60 + sec) seen.push(m * 60 + sec);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(seen.length >= 3 && seen.every((v, i) => i === 0 || v - seen[i - 1] === 1),
+        'timer ticks one second at a time: ' + seen.join(','));
       await popup.click(card + ' button:text("Stop")');
+      // "Saving recording · 0:07": no red dot on it.
+      const saving = await popup.waitForSelector(card + ' .prog-text.saving', { timeout: 3000 }).catch(() => null);
+      if (saving) {
+        expect(!(await saving.$('.rec-dot')), 'no red dot while saving');
+        expect(/^Saving recording · \d+:\d\d/.test(await saving.innerText()), 'saving line: ' + await saving.innerText());
+      }
       const h = await waitLiveSaved(t0);
       expect(!/\(part/.test(h.filename), 'one-part recording named "' + h.filename + '"');
       await waitFor(() => files().length > before, 10000, 'recording on disk');

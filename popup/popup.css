@@ -95,7 +95,13 @@ main { flex: 1; overflow-y: auto; min-height: 120px; }
   font-size: 10px; padding: 1px 4px; border-radius: 3px;
 }
 .thumb .dur.live { background: #d93025; font-weight: 700; letter-spacing: .04em; }
-.prog-text.rec::first-letter { color: #d93025; }
+.prog-text.rec { color: var(--text); }
+.prog-text.saving { color: var(--muted); }
+.rec-dot { color: #d93025; animation: rec-blink 1.2s steps(2, start) infinite; }
+.rec-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rec-meta { color: var(--muted); }
+@keyframes rec-blink { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
 .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .title-row { display: flex; gap: 6px; align-items: flex-start; }
 .title {
