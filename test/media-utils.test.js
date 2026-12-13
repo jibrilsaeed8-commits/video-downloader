@@ -74,3 +74,17 @@ test('DASH pieces: a file capture matching a probed manifest of the tab is a pie
   assert.equal(isDashPieceCapture({ url: 'https://cdn.test/v/seg_3.m4v', kind: 'hls' }, list), false);
   assert.equal(isDashPieceCapture({ url: 'https://cdn.test/v/seg_3.m4v', kind: 'progressive' }, []), false);
 });
+
+test('ignoredCapture: page-scan audio files (UI sounds) are dropped like on the network side', async () => {
+  const { ignoredCapture } = await import('../background/media-utils.js');
+  for (const url of [
+    'https://www.youtube.com/s/search/audio/open.mp3',
+    'https://www.youtube.com/s/search/audio/no_input.mp3?v=2',
+    'https://site.test/ui/click.WAV', 'https://site.test/a.ogg', 'https://site.test/a.m4a#t=1',
+    'https://site.test/a.opus', 'https://site.test/a.flac', 'https://site.test/a.weba',
+  ]) assert.equal(ignoredCapture({ url, kind: 'progressive', extractor: false }), true, url);
+  for (const url of ['https://site.test/clip.mp4', 'https://site.test/video?id=1', 'https://site.test/mp3/clip.webm']) {
+    assert.equal(ignoredCapture({ url, kind: 'progressive', extractor: false }), false, url);
+  }
+  assert.equal(ignoredCapture({ url: 'https://site.test/a.mp3', kind: 'progressive', extractor: true }), false);
+});

@@ -150,7 +150,10 @@
       e.data.source === 'vdl-hook' &&
       typeof e.data.url === 'string'
     ) {
-      sendUrl(e.data.url);
+      // The hook sees the value as the script wrote it, often relative: resolve it.
+      let url;
+      try { url = new URL(e.data.url, document.baseURI).href; } catch (_) { return; }
+      sendUrl(url);
     }
   });
 

@@ -26,7 +26,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v6');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v7');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -104,12 +104,19 @@ get('chunk-stream0-00001.m4v')
   .then(() => new Promise((ok) => setTimeout(ok, 1500)))
   .then(() => Promise.all(['init-stream0.m4v', 'chunk-stream0-00002.m4v', 'chunk-stream1-00002.m4v'].map(get)))
   .finally(() => { document.title = 'E2E DashM4v loaded'; });</script>`);
+  // A page that plays UI sounds through <audio> (like YouTube's voice search) next to a real video.
+  ff(['-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=44100', '-t', '0.3', '-c:a', 'libmp3lame', 'open.mp3']);
+  fs.copyFileSync(path.join(DIR, 'open.mp3'), path.join(DIR, 'sound'));
+  fs.writeFileSync(path.join(DIR, 'sounds.html'), `<!doctype html><title>E2E Sounds</title><p>E2E Sounds</p>
+<video src="clip.mp4" preload="metadata" muted></video>
+<script>for (const u of ['open.mp3', 'open.mp3?v=2', 'sound']) { const a = document.createElement('audio'); a.src = u; }
+setTimeout(() => { document.title = 'E2E Sounds loaded'; }, 500);</script>`);
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 
 const TYPES = {
   '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4',
-  '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment', '.m4v': 'video/mp4',
+  '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment', '.m4v': 'video/mp4', '.mp3': 'audio/mpeg',
 };
 
 function serve() {
@@ -129,6 +136,11 @@ function serve() {
       });
       fs.createReadStream(file).pipe(res);
     };
+    if (name === 'sound') { // an audio file with no file ending
+      res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': fs.statSync(file).size });
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
     if (name === 'watch.mp4') { // a ".mp4" link that is really a web page
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': fs.statSync(file).size });
       fs.createReadStream(file).pipe(res);

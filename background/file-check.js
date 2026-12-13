@@ -34,7 +34,9 @@ export async function checkFile(url, fetchImpl = fetch) {
     const range = /\/(\d+)\s*$/.exec(res.headers.get('content-range') || '');
     const length = range ? Number(range[1])
       : res.status === 200 ? Number(res.headers.get('content-length')) || null : null;
-    return { contentType, contentLength: length || null, notMedia: isNonMediaType(contentType) };
+    // An audio file (e.g. a UI sound with no file ending) is not a video either.
+    const notMedia = isNonMediaType(contentType) || /^\s*audio\//i.test(contentType || '');
+    return { contentType, contentLength: length || null, notMedia };
   } catch {
     return null;
   } finally {

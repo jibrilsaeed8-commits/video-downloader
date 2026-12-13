@@ -14,6 +14,8 @@ const PROGRESSIVE_EXT = /\.(mp4|webm|mov|mkv|m4v)(\?|#|$)/i;
 const HLS_EXT = /\.m3u8(\?|#|$)/i;
 const DASH_EXT = /\.mpd(\?|#|$)/i;
 export const SEGMENT_EXT = /\.(ts|m4s|aac|cmfa|cmfv)$/i;
+/** Audio files: the network sniffer never captures them; page-scan reports of them are UI sounds. */
+const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|flac|m4a|weba|mid|midi)$/i;
 
 /**
  * Query params that only select a byte range / request counter of one stream.
@@ -69,14 +71,15 @@ export function isExtractorOwned(url) {
 }
 
 /**
- * True for a page-scan or page-hook capture of a URL a site extractor owns
- * (e.g. YouTube ad / hover-preview clips played through a plain <video>).
- * Extractor captures are never ignored.
+ * True for a page-scan or page-hook capture that gets no card: a URL a site
+ * extractor owns (e.g. YouTube ad / hover-preview clips played through a plain
+ * <video>), or an audio file (e.g. YouTube's voice-search sounds played
+ * through <audio>). Extractor captures are never ignored.
  * @param {{url: string, extractor?: boolean}} entry
  * @returns {boolean}
  */
 export function ignoredCapture(entry) {
-  return !entry.extractor && isExtractorOwned(entry.url);
+  return !entry.extractor && (isExtractorOwned(entry.url) || AUDIO_EXT.test(pathOf(entry.url)));
 }
 
 /**

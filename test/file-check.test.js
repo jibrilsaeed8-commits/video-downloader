@@ -61,3 +61,12 @@ test('buildSources: file captures that turned out to be web pages get no card', 
   assert.deepEqual(sources.map((s) => s.urls[0]), ['https://cdn.site.test/real.mp4']);
   assert.equal(hiddenCount, 0, 'not even counted as hidden: they are not videos');
 });
+
+test('checkFile: an audio file (e.g. a UI sound with no file ending) is flagged notMedia', async () => {
+  for (const ct of ['audio/mpeg', 'audio/ogg; codecs=opus', 'AUDIO/WAV']) {
+    const f = fakeFetch(206, { 'content-type': ct, 'content-range': 'bytes 0-0/4321' });
+    assert.equal((await checkFile('https://x.test/sound?id=1', f)).notMedia, true, ct);
+  }
+  const v = fakeFetch(206, { 'content-type': 'video/mp4', 'content-range': 'bytes 0-0/9' });
+  assert.equal((await checkFile('https://x.test/v', v)).notMedia, false);
+});

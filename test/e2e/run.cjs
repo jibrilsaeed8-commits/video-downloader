@@ -422,6 +422,19 @@ function streams(file) {
       await popup.close();
       await mq.page.close();
     });
+    await check('17. UI sounds played through <audio> get no FILE cards', async () => {
+      const p = await openPage('sounds.html');
+      const popup = await openPopup(p.tabId);
+      await popup.waitForSelector('.card:has(.badge.file)', { timeout: 15000 });
+      await new Promise((ok) => setTimeout(ok, 2000)); // the file check of "sound" runs in the background
+      const cards = await popup.$$eval('.card', (els) => els.length);
+      const stored = await sw.evaluate(async (t) => (await chrome.storage.session.get('captures:' + t))['captures:' + t] || [], p.tabId);
+      const sounds = stored.filter((e) => /open\.mp3|\/sound$/.test(e.url) && !e.notMedia).map((e) => e.url.split('/').pop());
+      expect(sounds.length === 0, 'sounds kept as captures: ' + sounds.join(', '));
+      expect(cards === 1, 'expected only the video card, got ' + cards);
+      await popup.close();
+      await p.page.close();
+    });
     await check('13. DASH pieces named like files (.m4v) get no FILE cards; the DASH card gets a frame', async () => {
       const d = await openPage('dashm4v.html');
       const popup = await openPopup(d.tabId);
