@@ -72,7 +72,7 @@ export function createRecorder(o) {
   const now = o.now || Date.now;
   const idleMs = o.idleMs || IDLE_MS;
   const track = (url) => url && {
-    url, state: { lastSeq: null }, init: null, pieces: [], ended: false, lastNew: now(), missed: 0, target: 0,
+    url, state: { lastSeq: null }, init: null, initKey: null, pieces: [], ended: false, lastNew: now(), missed: 0, target: 0,
     pos: 0, // media time (s since this track's first piece) where the next piece starts
   };
   const video = track(o.videoUrl);
@@ -99,17 +99,15 @@ export function createRecorder(o) {
       return; // a failed refresh: try again next round; idleMs ends a dead stream
     }
     t.target = parsed.targetDuration || t.target;
-    const { fresh, init, missed } = takeNew(t.state, parsed.segments);
+    const { fresh, missed } = takeNew(t.state, parsed.segments);
     t.missed += missed;
     // Pieces that slid out of the window still took media time.
     if (missed) t.pos += missed * (t.target || (fresh[0] && fresh[0].duration) || 0);
-    if (init && !t.init) {
-      try { t.init = new Blob([await o.fetchPiece(init, wake.signal)]); } catch { if (aborted()) throw abortError(); }
-    }
     for (const seg of fresh) {
       const start = t.pos;
       t.pos += seg.duration || 0;
       if (stopping) { t.missed++; continue; } // after Stop: don't start more requests
+      await useInit(t, seg.map, start);
       let bytes;
       try {
         bytes = await o.fetchPiece(seg, wake.signal);
@@ -125,6 +123,25 @@ export function createRecorder(o) {
       if (t === video) totalSeconds += seg.duration || 0;
     }
     if (!parsed.live) t.ended = true;
+  }
+
+  /**
+   * Make `map` the track's init segment. When it changes (an ad break, a
+   * restart), the pieces so far end their part: they play only with the old
+   * init. Separate audio keeps its old init while it has pieces waiting, since
+   * its cut must line up with the video's (see docs/BACKLOG.md).
+   */
+  async function useInit(t, map, start) {
+    const key = map ? map.url + '|' + JSON.stringify(map.byteRange || null) : null;
+    if (!key || key === t.initKey) return;
+    if (t.initKey && t !== video && t.pieces.length) return;
+    if (t.initKey && t === video && video.pieces.length) cut(video.pieces.length, start, false);
+    try {
+      t.init = new Blob([await o.fetchPiece(map, wake.signal)]);
+      t.initKey = key;
+    } catch {
+      if (aborted()) throw abortError();
+    }
   }
 
   /**

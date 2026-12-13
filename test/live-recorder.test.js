@@ -164,3 +164,37 @@ test('deadlineSignal aborts after the deadline, or with its parent', async () =>
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(f.signal.aborted, false);
 });
+
+test('a stream whose init segment changes starts a new part with the new init', async () => {
+  // Pieces 0-2 play with initA, 3 on with initB.
+  const video = {
+    playlist(t) {
+      const newest = Math.min(5, Math.floor(t / 4000));
+      const segs = [];
+      for (let i = Math.max(0, newest - 2); i <= newest; i++) {
+        if (i === Math.max(0, newest - 2) || i === 3) segs.push({ init: true, url: i < 3 ? 'initA' : 'initB' });
+        segs.push({ url: 'v' + i, duration: 4, seq: i });
+      }
+      return { segments: segs, targetDuration: 4, live: newest < 5 };
+    },
+  };
+  const h = harness({ video });
+  await h.rec.done;
+  assert.deepEqual(h.parts.map((p) => p.text), ['initA;v0;v1;v2;|#1', 'initB;v3;v4;v5;|#2']);
+});
+
+test('a stream that restarts its numbering keeps recording', async () => {
+  // Pieces 0-3, then the stream restarts: r0, r1, r2 numbered from 0 again.
+  const video = {
+    playlist(t) {
+      const tick = Math.floor(t / 4000);
+      const list = tick <= 3
+        ? [...Array(tick + 1).keys()].slice(-3).map((i) => ({ url: 'v' + i, duration: 4, seq: i }))
+        : [...Array(Math.min(3, tick - 3)).keys()].map((i) => ({ url: 'r' + i, duration: 4, seq: i }));
+      return { segments: list, targetDuration: 4, live: tick < 6 };
+    },
+  };
+  const h = harness({ video });
+  await h.rec.done;
+  assert.equal(h.parts.map((p) => p.text.split('|')[0]).join(''), 'v0;v1;v2;v3;r0;r1;r2;');
+});

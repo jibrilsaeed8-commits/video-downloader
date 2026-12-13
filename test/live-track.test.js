@@ -70,3 +70,26 @@ test('refresh every half target duration, 1-6 s', () => {
   assert.equal(refreshDelayMs(20), 6000);
   assert.equal(refreshDelayMs(0), 1000);
 });
+
+test('takeNew: a stream that restarts its numbering is taken again, not ignored', () => {
+  const st = { lastSeq: 500 };
+  const r = takeNew(st, [{ url: 'r0', seq: 0, duration: 4 }, { url: 'r1', seq: 1, duration: 4 }, { url: 'r2', seq: 2, duration: 4 }]);
+  assert.deepEqual(r.fresh.map((s) => s.url), ['r0', 'r1', 'r2']);
+  assert.equal(r.missed, 0);
+  assert.equal(st.lastSeq, 2);
+});
+
+test('takeNew: a playlist a little behind (a stale copy) is not a restart', () => {
+  const st = { lastSeq: 10 };
+  const r = takeNew(st, [{ url: 'a', seq: 7, duration: 4 }, { url: 'b', seq: 8, duration: 4 }, { url: 'c', seq: 9, duration: 4 }]);
+  assert.equal(r.fresh.length, 0);
+  assert.equal(st.lastSeq, 10);
+});
+
+test('takeNew: each new piece carries the init segment it plays with', () => {
+  const r = takeNew({ lastSeq: null }, [
+    { init: true, url: 'initA' }, { url: 's0', seq: 0, duration: 4 }, { url: 's1', seq: 1, duration: 4 },
+    { init: true, url: 'initB' }, { url: 's2', seq: 2, duration: 4 },
+  ]);
+  assert.deepEqual(r.fresh.map((s) => s.map && s.map.url), ['initA', 'initA', 'initB']);
+});

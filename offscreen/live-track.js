@@ -18,14 +18,22 @@ export const START_WINDOW_SECONDS = 30;
  * @param {Array<{seq?: number, duration?: number, init?: boolean, url: string}>} segments
  * @param {number} [startWindow]
  * @returns {{fresh: object[], init: object|null, missed: number}}
- *   `init`: the last init segment before the first fresh piece, or null.
+ *   `fresh`: copies of the new pieces, each with `map`: the init segment it
+ *   plays with (the last one listed before it), or null.
+ *   `init`: the first fresh piece's init segment, or null.
  *   `missed`: pieces that slid out of the window before they were seen.
  */
 export function takeNew(state, segments, startWindow = START_WINDOW_SECONDS) {
   const media = segments.filter((s) => !s.init);
   let fresh;
   let missed = 0;
-  if (state.lastSeq == null) {
+  const newest = media.length ? media[media.length - 1].seq : null;
+  // The numbering went back by more than a window: the stream restarted.
+  // (A stale copy of the playlist is only a few pieces behind.)
+  const restarted = state.lastSeq != null && newest != null && newest + media.length < state.lastSeq;
+  if (restarted) {
+    fresh = media;
+  } else if (state.lastSeq == null) {
     let start = media.length;
     let secs = 0;
     while (start > 0) {
@@ -39,15 +47,16 @@ export function takeNew(state, segments, startWindow = START_WINDOW_SECONDS) {
     fresh = media.filter((s) => s.seq > state.lastSeq);
     if (fresh.length && fresh[0].seq > state.lastSeq + 1) missed = fresh[0].seq - state.lastSeq - 1;
   }
-  let init = null;
-  if (fresh.length) {
-    state.lastSeq = fresh[fresh.length - 1].seq;
-    for (const s of segments) {
-      if (s === fresh[0]) break;
-      if (s.init) init = s;
-    }
+  if (!fresh.length) return { fresh, init: null, missed };
+  state.lastSeq = fresh[fresh.length - 1].seq;
+  const take = new Set(fresh);
+  const out = [];
+  let map = null;
+  for (const s of segments) {
+    if (s.init) map = s;
+    else if (take.has(s)) out.push({ ...s, map });
   }
-  return { fresh, init, missed };
+  return { fresh: out, init: out[0].map, missed };
 }
 
 /** True once a part holds PART_SECONDS of media or PART_BYTES of pieces. */
