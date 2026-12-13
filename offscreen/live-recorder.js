@@ -12,12 +12,37 @@
  */
 'use strict';
 
-import { takeNew, partFull, audioCutIndex, refreshDelayMs, PART_SECONDS, PART_BYTES } from './live-track.js';
+import { takeNew, partFull, audioCutCount, refreshDelayMs, PART_SECONDS, PART_BYTES } from './live-track.js';
 
 /** No new video piece for this long ends the recording. */
 export const IDLE_MS = 60_000;
 /** Progress at most this often. */
 const PROGRESS_MS = 1000;
+
+/**
+ * A signal that aborts after `ms`, or when any of `parents` does. A request
+ * that stalls (fetch has no timeout of its own) must not block Stop forever.
+ * @param {AbortSignal|AbortSignal[]|null} parents
+ * @param {number} ms
+ * @returns {{signal: AbortSignal, clear(): void}}
+ */
+export function deadlineSignal(parents, ms) {
+  const list = [].concat(parents || []).filter(Boolean);
+  const ctrl = new AbortController();
+  const onParent = () => ctrl.abort();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  for (const p of list) {
+    if (p.aborted) ctrl.abort();
+    else p.addEventListener('abort', onParent, { once: true });
+  }
+  return {
+    signal: ctrl.signal,
+    clear() {
+      clearTimeout(timer);
+      for (const p of list) p.removeEventListener('abort', onParent);
+    },
+  };
+}
 
 function abortError() {
   const e = new Error('cancelled');
@@ -30,8 +55,9 @@ function abortError() {
  * @param {string} o.videoUrl
  * @param {string|null} [o.audioUrl]
  * @param {{seconds: number, bytes: number}} [o.limits]
- * @param {(url: string) => Promise<{segments: object[], targetDuration: number, live: boolean}>} o.fetchPlaylist
- * @param {(seg: object) => Promise<ArrayBuffer|Uint8Array>} o.fetchPiece
+ * @param {(url: string, stopSignal: AbortSignal) => Promise<{segments: object[], targetDuration: number, live: boolean}>} o.fetchPlaylist
+ * @param {(seg: object, stopSignal: AbortSignal) => Promise<ArrayBuffer|Uint8Array>} o.fetchPiece
+ *   `stopSignal` aborts when stop() is called: an in-flight request may give up then
  * @param {(p: {video: Blob, audio: Blob|null, n: number}) => Promise<Blob>} o.joinPart
  * @param {(p: {seconds: number, bytes: number, part: number}) => void} [o.onProgress]
  * @param {(p: {part: number, blob: Blob, last: boolean}) => (void|Promise<void>)} o.onPart
@@ -47,6 +73,7 @@ export function createRecorder(o) {
   const idleMs = o.idleMs || IDLE_MS;
   const track = (url) => url && {
     url, state: { lastSeq: null }, init: null, pieces: [], ended: false, lastNew: now(), missed: 0, target: 0,
+    pos: 0, // media time (s since this track's first piece) where the next piece starts
   };
   const video = track(o.videoUrl);
   const audio = track(o.audioUrl || null);
@@ -66,7 +93,7 @@ export function createRecorder(o) {
   async function refresh(t) {
     let parsed;
     try {
-      parsed = await o.fetchPlaylist(t.url);
+      parsed = await o.fetchPlaylist(t.url, wake.signal);
     } catch (err) {
       if (aborted()) throw abortError();
       return; // a failed refresh: try again next round; idleMs ends a dead stream
@@ -74,20 +101,25 @@ export function createRecorder(o) {
     t.target = parsed.targetDuration || t.target;
     const { fresh, init, missed } = takeNew(t.state, parsed.segments);
     t.missed += missed;
+    // Pieces that slid out of the window still took media time.
+    if (missed) t.pos += missed * (t.target || (fresh[0] && fresh[0].duration) || 0);
     if (init && !t.init) {
-      try { t.init = new Blob([await o.fetchPiece(init)]); } catch { if (aborted()) throw abortError(); }
+      try { t.init = new Blob([await o.fetchPiece(init, wake.signal)]); } catch { if (aborted()) throw abortError(); }
     }
     for (const seg of fresh) {
+      const start = t.pos;
+      t.pos += seg.duration || 0;
+      if (stopping) { t.missed++; continue; } // after Stop: don't start more requests
       let bytes;
       try {
-        bytes = await o.fetchPiece(seg);
+        bytes = await o.fetchPiece(seg, wake.signal);
       } catch {
         if (aborted()) throw abortError();
         t.missed++;
         continue;
       }
       const blob = new Blob([bytes]);
-      t.pieces.push({ blob, duration: seg.duration || 0, bytes: blob.size });
+      t.pieces.push({ blob, start, duration: seg.duration || 0, bytes: blob.size });
       t.lastNew = now();
       totalBytes += blob.size;
       if (t === video) totalSeconds += seg.duration || 0;
@@ -95,31 +127,38 @@ export function createRecorder(o) {
     if (!parsed.live) t.ended = true;
   }
 
-  /** Video pieces in a part cut at the limit, or null when the part isn't full yet. */
+  /**
+   * Where the current part is full: `{count, end}` (video pieces, media time
+   * the part ends at), or null when it isn't full yet. One pass over both tracks.
+   */
   function fullCut() {
     let secs = 0;
     let bytes = 0;
+    let ai = 0;
     for (let i = 0; i < video.pieces.length; i++) {
-      secs += video.pieces[i].duration;
-      bytes += video.pieces[i].bytes;
-      const aBytes = audio ? audio.pieces.slice(0, audioCutIndex(audio.pieces.map((p) => p.duration), secs))
-        .reduce((n, p) => n + p.bytes, 0) : 0;
-      if (partFull({ seconds: secs, bytes: bytes + aBytes }, limits)) {
-        // Separate audio must reach the cut time first (or have ended).
-        const aSecs = audio ? audio.pieces.reduce((n, p) => n + p.duration, 0) : Infinity;
-        if (audio && aSecs < secs - 1e-6 && !audio.ended) return null;
-        return { count: i + 1, seconds: secs };
+      const p = video.pieces[i];
+      secs += p.duration;
+      bytes += p.bytes;
+      const end = p.start + p.duration;
+      if (audio) {
+        while (ai < audio.pieces.length && audio.pieces[ai].start + audio.pieces[ai].duration / 2 <= end + 1e-6) {
+          bytes += audio.pieces[ai].bytes;
+          ai++;
+        }
+      }
+      if (partFull({ seconds: secs, bytes }, limits)) {
+        // Separate audio must reach the cut time first, unless it ended or went quiet.
+        const audioLate = audio && audio.pos < end - 1e-6 && !audio.ended && now() - audio.lastNew < idleMs;
+        return audioLate ? null : { count: i + 1, end };
       }
     }
     return null;
   }
 
   /** Take a part's pieces out of the tracks and join it in the background. */
-  function cut(videoCount, seconds, last) {
+  function cut(videoCount, end, last) {
     const vPieces = video.pieces.splice(0, videoCount);
-    const aPieces = audio
-      ? audio.pieces.splice(0, last ? audio.pieces.length : audioCutIndex(audio.pieces.map((p) => p.duration), seconds))
-      : [];
+    const aPieces = audio ? audio.pieces.splice(0, last ? audio.pieces.length : audioCutCount(audio.pieces, end)) : [];
     if (!vPieces.length) return;
     const n = ++partNo;
     const vBlob = new Blob([...(video.init ? [video.init] : []), ...vPieces.map((p) => p.blob)]);
@@ -149,7 +188,7 @@ export function createRecorder(o) {
       if (aborted()) throw abortError();
       for (const t of tracks) await refresh(t);
       if (aborted()) throw abortError();
-      for (let c = fullCut(); c; c = fullCut()) cut(c.count, c.seconds, false);
+      for (let c = fullCut(); c; c = fullCut()) cut(c.count, c.end, false);
       progress(false);
       if (joinError) throw joinError;
       if (stopping || video.ended || now() - video.lastNew >= idleMs) break;

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  takeNew, partFull, audioCutIndex, refreshDelayMs, PART_SECONDS, PART_BYTES, START_WINDOW_SECONDS,
+  takeNew, partFull, audioCutCount, refreshDelayMs, PART_SECONDS, PART_BYTES, START_WINDOW_SECONDS,
 } from '../offscreen/live-track.js';
 
 const pieces = (from, n, dur = 4) => Array.from({ length: n }, (_, i) => ({ url: 'p' + (from + i), duration: dur, seq: from + i }));
@@ -55,11 +55,13 @@ test('partFull at 30 minutes or 1 GB', () => {
   assert.equal(partFull({ seconds: 8, bytes: 0 }, { seconds: 8, bytes: 1e9 }), true);
 });
 
-test('audioCutIndex: largest count whose running total fits the video time', () => {
-  assert.equal(audioCutIndex([2, 2, 2, 2], 4), 2);
-  assert.equal(audioCutIndex([2, 2, 2, 2], 5), 2);
-  assert.equal(audioCutIndex([2, 2], 99), 2);
-  assert.equal(audioCutIndex([5], 4), 0);
+test('audioCutCount: audio pieces that end (to the nearest half piece) by the cut time', () => {
+  const a = [0, 2, 4, 6].map((start) => ({ start, duration: 2 }));
+  assert.equal(audioCutCount(a, 4), 2);
+  assert.equal(audioCutCount(a, 4.9), 2);
+  assert.equal(audioCutCount(a, 5.1), 3);
+  assert.equal(audioCutCount(a, 99), 4);
+  assert.equal(audioCutCount([{ start: 10, duration: 2 }], 4), 0);
 });
 
 test('refresh every half target duration, 1-6 s', () => {

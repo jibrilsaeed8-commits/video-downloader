@@ -32,7 +32,7 @@ import { outputFor } from './job-output.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { grabFrame } from './thumbnail.js';
 import { withFfmpeg } from './ffmpeg-lock.js';
-import { createRecorder } from './live-recorder.js';
+import { createRecorder, deadlineSignal } from './live-recorder.js';
 
 /** @type {Map<string, AbortController>} requestId → controller */
 const activeDownloads = new Map();
@@ -455,6 +455,11 @@ function partLimits(l) {
   return { seconds: seconds > 0 ? seconds : Infinity, bytes: bytes > 0 ? bytes : Infinity };
 }
 
+/** A live playlist request that takes longer than this is given up (and retried next round). */
+const PLAYLIST_DEADLINE_MS = 15_000;
+/** A live piece that takes longer than this is given up (counted as missed). */
+const PIECE_DEADLINE_MS = 30_000;
+
 /** Wait `ms`, or less when `wake` aborts. */
 function wakeableSleep(ms, wake) {
   return new Promise((resolve) => {
@@ -471,16 +476,23 @@ function startRecording(requestId, videoUrl, audioUrl, limits) {
   const rec = createRecorder({
     videoUrl, audioUrl, limits, signal,
     sleep: wakeableSleep,
-    async fetchPlaylist(url) {
-      const buf = await fetchBytes(url, { signal, credentials: 'omit', cache: 'no-store' }, { what: 'Playlist', retries: 1 });
-      const parsed = parseM3U8(new TextDecoder().decode(buf), url);
-      if (parsed.kind !== 'media') throw new Error('not a media playlist');
-      return parsed;
+    async fetchPlaylist(url, stopSignal) {
+      const d = deadlineSignal([signal, stopSignal], PLAYLIST_DEADLINE_MS);
+      try {
+        const buf = await fetchBytes(url, { signal: d.signal, credentials: 'omit', cache: 'no-store' }, { what: 'Playlist', retries: 1 });
+        const parsed = parseM3U8(new TextDecoder().decode(buf), url);
+        if (parsed.kind !== 'media') throw new Error('not a media playlist');
+        return parsed;
+      } finally { d.clear(); }
     },
-    fetchPiece(seg) {
+    async fetchPiece(seg, stopSignal) {
       const headers = {};
       if (seg.byteRange) headers['Range'] = 'bytes=' + seg.byteRange.offset + '-' + (seg.byteRange.offset + seg.byteRange.length - 1);
-      return fetchBytes(seg.url, { signal, credentials: 'omit', headers }, { what: 'Segment', retries: 2 });
+      // Stop doesn't cut a piece short: only the deadline and cancel do.
+      const d = deadlineSignal(signal, PIECE_DEADLINE_MS);
+      try {
+        return await fetchBytes(seg.url, { signal: d.signal, credentials: 'omit', headers }, { what: 'Segment', retries: 2 });
+      } finally { d.clear(); }
     },
     joinPart: ({ video, audio, n }) => withFfmpeg(() => joinLivePart(requestId, video, audio, n, signal)),
     onProgress: (p) => { send({ type: 'rec.progress', ...p }).catch(() => {}); },

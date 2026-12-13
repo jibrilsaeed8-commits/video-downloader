@@ -55,15 +55,16 @@ export function partFull(part, limits = { seconds: PART_SECONDS, bytes: PART_BYT
   return part.seconds >= limits.seconds || part.bytes >= limits.bytes;
 }
 
-/** How many audio pieces go into a part that ends at `videoSeconds`. */
-export function audioCutIndex(audioDurations, videoSeconds) {
-  let total = 0;
+/**
+ * How many audio pieces go into a part whose video ends at media time `end`
+ * (seconds since the recording's first piece): those that end by `end`, to
+ * the nearest half piece. Measured from the recording's start, so rounding
+ * never adds up from part to part.
+ * @param {Array<{start: number, duration: number}>} pieces  oldest first
+ */
+export function audioCutCount(pieces, end) {
   let n = 0;
-  for (const d of audioDurations) {
-    if (total + d > videoSeconds + 1e-6) break;
-    total += d;
-    n++;
-  }
+  while (n < pieces.length && pieces[n].start + pieces[n].duration / 2 <= end + 1e-6) n++;
   return n;
 }
 

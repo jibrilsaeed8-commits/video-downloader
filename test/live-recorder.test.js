@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRecorder } from '../offscreen/live-recorder.js';
+import { createRecorder, deadlineSignal } from '../offscreen/live-recorder.js';
 
 /**
  * A fake live stream: piece i (4 s) appears at t = i * 4 s; the window lists
@@ -119,4 +119,48 @@ test('abort rejects without saving', async () => {
   setTimeout(() => h.ctrl.abort(), 5);
   await assert.rejects(h.rec.done, (e) => e.name === 'AbortError');
   assert.equal(h.parts.length, 0);
+});
+
+test('uneven audio and video pieces stay aligned over many parts (no drift)', async () => {
+  const VD = 6.006, AD = 6.016;
+  const h = harness({
+    video: fakeStream({ dur: VD, endAt: 1_300_000, window: 5 }),
+    audio: fakeStream({ dur: AD, endAt: 1_300_000, window: 5, name: 'a' }),
+    limits: { seconds: 60, bytes: 1e12 },
+  });
+  await h.rec.done;
+  assert.ok(h.parts.length >= 15, 'parts: ' + h.parts.length);
+  for (const p of h.parts.slice(0, -1)) {
+    const [v, a] = p.text.split('|');
+    const lastV = Math.max(...[...v.matchAll(/v(\d+);/g)].map((m) => +m[1]));
+    const lastA = Math.max(...[...a.matchAll(/a(\d+);/g)].map((m) => +m[1]));
+    const drift = Math.abs((lastA + 1) * AD - (lastV + 1) * VD);
+    assert.ok(drift <= AD / 2 + 1e-6, `part ${p.part}: audio ends ${drift.toFixed(2)} s from the video`);
+  }
+});
+
+test('a dead audio playlist does not stop parts being cut', async () => {
+  const h = harness({
+    video: fakeStream({ endAt: 400_000 }),
+    audio: fakeStream({ dur: 2, window: 6, name: 'a', deadAfter: 20_000 }),
+    limits: { seconds: 8, bytes: 1e12 },
+  });
+  await h.rec.done;
+  const counts = h.parts.map((p) => (p.text.split('|')[0].match(/v\d+;/g) || []).length);
+  assert.ok(Math.max(...counts) <= 20, 'a part held ' + Math.max(...counts) + ' video pieces');
+});
+
+test('deadlineSignal aborts after the deadline, or with its parent', async () => {
+  const d = deadlineSignal(null, 20);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(d.signal.aborted, true);
+  const parent = new AbortController();
+  const e = deadlineSignal(parent.signal, 10_000);
+  parent.abort();
+  assert.equal(e.signal.aborted, true);
+  e.clear();
+  const f = deadlineSignal(null, 10);
+  f.clear();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(f.signal.aborted, false);
 });
