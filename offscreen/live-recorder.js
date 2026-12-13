@@ -65,12 +65,15 @@ function abortError() {
  * @param {(ms: number, signal: AbortSignal) => Promise<void>} o.sleep  resolves early (or rejects) on abort of `signal`
  * @param {AbortSignal} [o.signal]  cancel: stop at once, save nothing more
  * @param {number} [o.idleMs]
+ * @param {number} [o.startWindow]  seconds of already-listed pieces the recording
+ *   starts with (default START_WINDOW_SECONDS; Infinity: the whole window)
  * @returns {{stop(): void, done: Promise<{parts: number, bytes: number}>}}
  */
 export function createRecorder(o) {
   const limits = o.limits || { seconds: PART_SECONDS, bytes: PART_BYTES };
   const now = o.now || Date.now;
   const idleMs = o.idleMs || IDLE_MS;
+  const startWindow = o.startWindow;
   const track = (url) => url && {
     url, state: { lastSeq: null }, init: null, initKey: null, pieces: [], ended: false, lastNew: now(), missed: 0, target: 0,
     pos: 0, // media time (s since this track's first piece) where the next piece starts
@@ -96,10 +99,11 @@ export function createRecorder(o) {
       parsed = await o.fetchPlaylist(t.url, wake.signal);
     } catch (err) {
       if (aborted()) throw abortError();
+      t.lastError = err;
       return; // a failed refresh: try again next round; idleMs ends a dead stream
     }
     t.target = parsed.targetDuration || t.target;
-    const { fresh, missed } = takeNew(t.state, parsed.segments);
+    const { fresh, missed } = takeNew(t.state, parsed.segments, startWindow);
     t.missed += missed;
     // Pieces that slid out of the window still took media time.
     if (missed) t.pos += missed * (t.target || (fresh[0] && fresh[0].duration) || 0);
@@ -128,14 +132,15 @@ export function createRecorder(o) {
   /**
    * Make `map` the track's init segment. When it changes (an ad break, a
    * restart), the pieces so far end their part: they play only with the old
-   * init. Separate audio keeps its old init while it has pieces waiting, since
-   * its cut must line up with the video's (see docs/BACKLOG.md).
+   * init. When separate audio changes, the part ends at the audio's change
+   * time: the video pieces before it go with the old audio, the rest wait for
+   * the next part.
    */
   async function useInit(t, map, start) {
     const key = map ? map.url + '|' + JSON.stringify(map.byteRange || null) : null;
     if (!key || key === t.initKey) return;
-    if (t.initKey && t !== video && t.pieces.length) return;
     if (t.initKey && t === video && video.pieces.length) cut(video.pieces.length, start, false);
+    if (t.initKey && t !== video && t.pieces.length) cut(audioCutCount(video.pieces, start), start, false);
     try {
       t.init = new Blob([await o.fetchPiece(map, wake.signal)]);
       t.initKey = key;
@@ -218,7 +223,10 @@ export function createRecorder(o) {
     await joins;
     if (aborted()) throw abortError();
     if (joinError) throw joinError;
-    if (partNo === 0) throw new Error('Nothing was recorded');
+    if (partNo === 0) {
+      const why = video.lastError && video.lastError.message;
+      throw new Error('Nothing was recorded' + (why ? ': ' + why : ''));
+    }
     return { parts: partNo, bytes: totalBytes };
   }
 

@@ -19,14 +19,14 @@ function fakeStream({ dur = 4, window = 3, endAt = Infinity, deadAfter = Infinit
   };
 }
 
-function harness({ video, audio = null, limits = { seconds: 1800, bytes: 1024 ** 3 }, idleMs, startAt = 0 } = {}) {
+function harness({ video, audio = null, limits = { seconds: 1800, bytes: 1024 ** 3 }, idleMs, startAt = 0, startWindow } = {}) {
   let t = startAt;
   const parts = [];
   const progress = [];
   const streams = { v: video, a: audio };
   const ctrl = new AbortController();
   const rec = createRecorder({
-    videoUrl: 'v', audioUrl: audio ? 'a' : null, limits, idleMs,
+    videoUrl: 'v', audioUrl: audio ? 'a' : null, limits, idleMs, startWindow,
     signal: ctrl.signal,
     now: () => t,
     sleep: async (ms) => { t += ms; await new Promise((r) => setImmediate(r)); },
@@ -197,4 +197,39 @@ test('a stream that restarts its numbering keeps recording', async () => {
   const h = harness({ video });
   await h.rec.done;
   assert.equal(h.parts.map((p) => p.text.split('|')[0]).join(''), 'v0;v1;v2;v3;r0;r1;r2;');
+});
+
+test('startWindow Infinity records the whole listed window (record from the start)', async () => {
+  const video = fakeStream({ window: 20, endAt: 100_000 });
+  const h = harness({ video, startAt: 100_000, startWindow: Infinity });
+  await h.rec.done;
+  assert.equal(h.parts[0].text.split('|')[0], [...Array(20).keys()].map((i) => 'v' + (i + 6) + ';').join(''));
+});
+
+test('separate audio whose init changes cuts the part there, so new audio plays with its new init', async () => {
+  // Audio pieces 0-2 play with aInitA, 3 on with aInitB. Video keeps one init.
+  const video = fakeStream({ endAt: 20_000, init: true });
+  const audio = {
+    playlist(t) {
+      const newest = Math.min(5, Math.floor(t / 4000));
+      const segs = [];
+      for (let i = Math.max(0, newest - 2); i <= newest; i++) {
+        if (i === Math.max(0, newest - 2) || i === 3) segs.push({ init: true, url: i < 3 ? 'aInitA' : 'aInitB' });
+        segs.push({ url: 'a' + i, duration: 4, seq: i });
+      }
+      return { segments: segs, targetDuration: 4, live: newest < 5 };
+    },
+  };
+  const h = harness({ video, audio });
+  await h.rec.done;
+  assert.deepEqual(h.parts.map((p) => p.text), [
+    'vinit;v0;v1;v2;|aInitA;a0;a1;a2;#1',
+    'vinit;v3;v4;v5;|aInitB;a3;a4;a5;#2',
+  ]);
+});
+
+test('nothing recorded names the last playlist error', async () => {
+  const video = { playlist() { throw new Error('This live stream has no clock to find its newest piece'); } };
+  const h = harness({ video });
+  await assert.rejects(h.rec.done, /^Error: Nothing was recorded: This live stream has no clock/);
 });
