@@ -148,6 +148,9 @@ const actions = {
   async cancel(jobId) {
     try { await send('cancel', { jobId }); } catch (err) { toast(err.message, true); }
   },
+  async stop(jobId) {
+    try { await send('stop', { jobId }); } catch (err) { toast(err.message, true); }
+  },
   startRename(sourceId) { viewOf(sourceId).renaming = true; render(); },
   stopRename(sourceId) {
     const v = viewOf(sourceId);

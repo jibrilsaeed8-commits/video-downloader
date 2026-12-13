@@ -509,6 +509,22 @@ const queue = createQueue({
       });
       if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the download');
     },
+    async record(job) {
+      await ensureOffscreen();
+      // Lowered only by the e2e tests; there is no setting for it.
+      const { debugLivePartLimits } = await chrome.storage.local.get('debugLivePartLimits');
+      const reply = await chrome.runtime.sendMessage({
+        type: 'rec.start',
+        requestId: job.id,
+        videoUrl: job.option.hlsVariantUrl,
+        audioUrl: job.option.hlsAudioUrl || null,
+        limits: debugLivePartLimits || null,
+      });
+      if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the recording');
+    },
+    async stop(jobId) {
+      await chrome.runtime.sendMessage({ type: 'rec.stop', requestId: jobId }).catch(() => {});
+    },
     async cancel(jobId) {
       await chrome.runtime.sendMessage({ type: 'hls.cancel', requestId: jobId }).catch(() => {});
     },
@@ -624,6 +640,7 @@ async function forceDetect(tabId) {
 const HANDLERS = {
   async download(m) { return startDownload(m); },
   async cancel(m) { await queue.cancel(m.jobId); return {}; },
+  async stop(m) { await queue.stop(m.jobId); return {}; },
   async rename(m) {
     const r = { ...(renameMap.get(m.tabId) || {}) };
     const name = typeof m.name === 'string' ? m.name.trim().slice(0, 150) : '';
@@ -717,7 +734,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // --- from the offscreen document (and nothing else) ---
   const fromOffscreen = !sender.tab && sender.url === chrome.runtime.getURL('offscreen/offscreen.html');
-  if ((type === 'hls.progress' || type === 'hls.finished') && !fromOffscreen) return false;
+  if (['hls.progress', 'hls.finished', 'rec.progress', 'rec.part'].includes(type) && !fromOffscreen) return false;
+  if (type === 'rec.progress') { ready.then(() => queue.handleRecProgress(message)); return false; }
+  if (type === 'rec.part') { ready.then(() => queue.handleRecPart(message)); return false; }
   if (type === 'hls.progress') { ready.then(() => queue.handleHlsProgress(message)); return false; }
   if (type === 'hls.finished') { ready.then(() => queue.handleHlsFinished(message)); return false; }
 

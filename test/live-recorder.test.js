@@ -1,0 +1,122 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRecorder } from '../offscreen/live-recorder.js';
+
+/**
+ * A fake live stream: piece i (4 s) appears at t = i * 4 s; the window lists
+ * the last 3. `endAt`: from then on the playlist carries ENDLIST.
+ */
+function fakeStream({ dur = 4, window = 3, endAt = Infinity, deadAfter = Infinity, name = 'v', init = false } = {}) {
+  return {
+    playlist(t) {
+      if (t >= deadAfter) throw new Error('HTTP 404');
+      const newest = Math.floor(Math.min(t, endAt) / (dur * 1000));
+      const segs = [];
+      if (init) segs.push({ init: true, url: name + 'init' });
+      for (let i = Math.max(0, newest - window + 1); i <= newest; i++) segs.push({ url: name + i, duration: dur, seq: i });
+      return { segments: segs, targetDuration: dur, live: t < endAt };
+    },
+  };
+}
+
+function harness({ video, audio = null, limits = { seconds: 1800, bytes: 1024 ** 3 }, idleMs, startAt = 0 } = {}) {
+  let t = startAt;
+  const parts = [];
+  const progress = [];
+  const streams = { v: video, a: audio };
+  const ctrl = new AbortController();
+  const rec = createRecorder({
+    videoUrl: 'v', audioUrl: audio ? 'a' : null, limits, idleMs,
+    signal: ctrl.signal,
+    now: () => t,
+    sleep: async (ms) => { t += ms; await new Promise((r) => setImmediate(r)); },
+    fetchPlaylist: async (url) => streams[url].playlist(t),
+    fetchPiece: async (seg) => new TextEncoder().encode(seg.url + ';'),
+    joinPart: async ({ video: v, audio: a, n }) => new Blob([await v.text(), '|', a ? await a.text() : '', '#' + n]),
+    onProgress: (p) => progress.push(p),
+    onPart: async ({ part, blob, last }) => parts.push({ part, last, text: await blob.text() }),
+  });
+  return { rec, parts, progress, ctrl, time: () => t, advance: (ms) => { t += ms; } };
+}
+
+test('records new pieces across refreshes without duplicates, then ENDLIST saves one last part', async () => {
+  const h = harness({ video: fakeStream({ endAt: 20_000 }) });
+  const r = await h.rec.done;
+  assert.equal(h.parts.length, 1);
+  assert.deepEqual(h.parts[0], { part: 1, last: true, text: 'v0;v1;v2;v3;v4;v5;|#1' });
+  assert.equal(r.parts, 1);
+});
+
+test('the first fetch starts at the live edge (up to 30 s)', async () => {
+  const video = fakeStream({ window: 20, endAt: 100_000 });
+  const h = harness({ video, startAt: 100_000 }); // the stream already ended: one fetch, ENDLIST
+  await h.rec.done;
+  assert.equal(h.parts[0].text, 'v19;v20;v21;v22;v23;v24;v25;|#1'); // 7 × 4 s = 28 s ≤ 30
+});
+
+test('a part limit cuts parts, each sent as it is made', async () => {
+  const h = harness({ video: fakeStream({ endAt: 40_000 }), limits: { seconds: 8, bytes: 1e9 } });
+  await h.rec.done;
+  assert.ok(h.parts.length >= 3);
+  assert.deepEqual(h.parts.map((p) => p.part), h.parts.map((_, i) => i + 1));
+  assert.ok(h.parts.slice(0, -1).every((p) => !p.last));
+  assert.equal(h.parts.at(-1).last, true);
+  assert.equal(h.parts[0].text, 'v0;v1;|#1');
+  const all = h.parts.map((p) => p.text.split('|')[0]).join('');
+  assert.equal(all, 'v0;v1;v2;v3;v4;v5;v6;v7;v8;v9;v10;');
+});
+
+test('stop flushes what was recorded', async () => {
+  const h = harness({ video: fakeStream() });
+  setTimeout(() => h.rec.stop(), 5);
+  const r = await h.rec.done;
+  assert.equal(h.parts.length, 1);
+  assert.equal(h.parts[0].last, true);
+  assert.ok(r.bytes > 0);
+});
+
+test('60 s without new pieces ends the recording with what it has', async () => {
+  const h = harness({ video: fakeStream({ deadAfter: 9_000 }) });
+  await h.rec.done;
+  assert.equal(h.parts.length, 1);
+  assert.equal(h.parts[0].text.split('|')[0], 'v0;v1;v2;');
+  assert.ok(h.time() >= 60_000 && h.time() < 80_000);
+});
+
+test('nothing recorded rejects', async () => {
+  const h = harness({ video: fakeStream({ deadAfter: 0 }) });
+  await assert.rejects(h.rec.done, /Nothing was recorded/);
+});
+
+test('the init segment starts every part', async () => {
+  const h = harness({ video: fakeStream({ endAt: 16_000, init: true }), limits: { seconds: 8, bytes: 1e9 } });
+  await h.rec.done;
+  assert.ok(h.parts.length >= 2);
+  assert.ok(h.parts.every((p) => p.text.startsWith('vinit;')));
+});
+
+test('separate audio cuts at the video time', async () => {
+  const h = harness({
+    video: fakeStream({ endAt: 24_000 }),
+    audio: fakeStream({ endAt: 24_000, dur: 2, window: 6, name: 'a' }),
+    limits: { seconds: 8, bytes: 1e9 },
+  });
+  await h.rec.done;
+  const [v, a] = h.parts[0].text.split('|');
+  assert.equal(v, 'v0;v1;');
+  assert.equal(a.replace(/#\d+$/, ''), 'a0;a1;a2;a3;');
+});
+
+test('progress reports seconds, bytes and part', async () => {
+  const h = harness({ video: fakeStream({ endAt: 20_000 }) });
+  await h.rec.done;
+  const last = h.progress.at(-1);
+  assert.ok(last.seconds >= 20 && last.bytes > 0 && last.part === 1);
+});
+
+test('abort rejects without saving', async () => {
+  const h = harness({ video: fakeStream() });
+  setTimeout(() => h.ctrl.abort(), 5);
+  await assert.rejects(h.rec.done, (e) => e.name === 'AbortError');
+  assert.equal(h.parts.length, 0);
+});
