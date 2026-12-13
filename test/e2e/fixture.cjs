@@ -26,7 +26,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v7');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v8');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -111,6 +111,15 @@ get('chunk-stream0-00001.m4v')
 <video src="clip.mp4" preload="metadata" muted></video>
 <script>for (const u of ['open.mp3', 'open.mp3?v=2', 'sound']) { const a = document.createElement('audio'); a.src = u; }
 setTimeout(() => { document.title = 'E2E Sounds loaded'; }, 500);</script>`);
+  // A stream with a dubbed audio track next to the default one.
+  fs.writeFileSync(path.join(DIR, 'dub.m3u8'), [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch - dubbed",DEFAULT=NO,URI="audio.m3u8?lang=de"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="aud"',
+    'v360.m3u8',
+  ].join('\n') + '\n');
+  fs.writeFileSync(path.join(DIR, 'dub.html'), page('E2E Dub', 'dub.m3u8'));
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 

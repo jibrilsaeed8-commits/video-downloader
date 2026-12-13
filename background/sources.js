@@ -66,12 +66,24 @@ function estimate(bitsPerSec, duration) {
 /** Order options: av, video, audio (MP3 first); tallest first, then highest bitrate. */
 function orderOptions(opts) {
   const g = { av: 0, video: 1, audio: 2 };
-  return opts.sort((a, b) =>
+  const mainMp3 = (o) => Boolean(o.mp3Kbps && !o.mp3Of);
+  const sorted = opts.sort((a, b) =>
     (g[a.group] - g[b.group]) ||
-    (Boolean(b.mp3Kbps) - Boolean(a.mp3Kbps)) ||
+    (mainMp3(b) - mainMp3(a)) ||
     ((b.height || 0) - (a.height || 0)) ||
     ((b.fps || 0) - (a.fps || 0)) ||
     ((b.bitrateKbps || 0) - (a.bitrateKbps || 0)));
+  // An MP3 made from one particular track (a dubbed language) sits right under that track's row.
+  const tied = sorted.filter((o) => o.mp3Of);
+  if (!tied.length) return sorted;
+  const out = [];
+  for (const o of sorted) {
+    if (o.mp3Of) continue;
+    out.push(o);
+    for (const t of tied) if (t.mp3Of === o.id) out.push(t);
+  }
+  for (const t of tied) if (!out.includes(t)) out.push(t);
+  return out;
 }
 
 /**
@@ -192,6 +204,8 @@ function fmtOption(c) {
 const VIDEO_CODEC = /avc|hvc|hev|vp0|vp8|vp9|av01|mp4v/i;
 /** MP3 bitrates offered for every source with sound, best first. */
 export const MP3_KBPS = [320, 192, 128];
+/** Bitrate of the one MP3 row each other named audio track (a dubbed language) gets. */
+const TRACK_MP3_KBPS = 192;
 /** Height MP3 conversion prefers when it has to take the audio out of a video stream. */
 const MP3_SOURCE_MIN_HEIGHT = 360;
 
@@ -388,7 +402,7 @@ function mp3Options(source) {
     }));
   }
   const from = base.hlsVariantUrl || base.url;
-  return MP3_KBPS.map((k) => ({
+  const main = MP3_KBPS.map((k) => ({
     id: hash('o:mp3:' + k + ':' + from),
     group: 'audio', container: 'MP3', mp3Kbps: k,
     width: null, height: null, bitrateKbps: k,
@@ -398,6 +412,17 @@ function mp3Options(source) {
     hlsVariantUrl: base.hlsVariantUrl || null,
     hlsAudioUrl: null,
   }));
+  // Other named HLS audio tracks (YouTube's dubbed languages): one MP3 row each.
+  const tracks = source.options.filter((o) => o.group === 'audio' && o.hlsVariantUrl && o.name
+    && !o.mp3Kbps && o.hlsVariantUrl !== base.hlsVariantUrl);
+  return main.concat(tracks.map((t) => ({
+    id: hash('o:mp3:' + TRACK_MP3_KBPS + ':' + t.hlsVariantUrl),
+    group: 'audio', container: 'MP3', mp3Kbps: TRACK_MP3_KBPS, name: t.name, mp3Of: t.id,
+    width: null, height: null, bitrateKbps: TRACK_MP3_KBPS,
+    sizeBytes: estimate(TRACK_MP3_KBPS * 1000, source.duration),
+    sizeIsEstimate: true,
+    url: null, hlsVariantUrl: t.hlsVariantUrl, hlsAudioUrl: null,
+  })));
 }
 
 function finish(source, settings) {

@@ -551,3 +551,28 @@ test('frameTarget: DASH uses its smallest video quality', async () => {
   const audioOnly = dashCard(dashInfo({ video: [], audio: [aRep(1)] })).sources[0];
   assert.equal(frameTarget(audioOnly), null);
 });
+
+test('dubbed audio tracks each get one MP3 192 kbps row, right under their M4A row', () => {
+  const info = { ...masterInfo, audioOnly: [
+    { url: 'https://cdn.test/aud.m3u8', name: 'en' },
+    { url: 'https://cdn.test/de.m3u8', name: 'Deutsch (Deutschland) - dubbed-auto' },
+    { url: 'https://cdn.test/es.m3u8', name: 'es-US - dubbed-auto' },
+    { url: 'https://cdn.test/x.m3u8', name: null },
+  ] };
+  const s = buildSources([cap({ url: MASTER, kind: 'hls' })], ctx({ hls: { [MASTER]: info } })).sources[0];
+  const rows = s.options.filter((o) => o.group === 'audio')
+    .map((o) => (o.mp3Kbps ? 'MP3 ' + o.mp3Kbps : o.container) + (o.name ? ' ' + o.name : ''));
+  assert.deepEqual(rows, [
+    'MP3 320', 'MP3 192', 'MP3 128',
+    'M4A en',
+    'M4A Deutsch (Deutschland) - dubbed-auto', 'MP3 192 Deutsch (Deutschland) - dubbed-auto',
+    'M4A es-US - dubbed-auto', 'MP3 192 es-US - dubbed-auto',
+    'M4A',
+  ]);
+  const de = s.options.find((o) => o.mp3Kbps && o.name && o.name.startsWith('Deutsch'));
+  assert.equal(de.hlsVariantUrl, 'https://cdn.test/de.m3u8');
+  assert.equal(de.container, 'MP3');
+  assert.equal(effectiveFilename(s, de).endsWith('.mp3'), true);
+  const ids = s.options.map((o) => o.id);
+  assert.equal(new Set(ids).size, ids.length, 'option ids are unique');
+});

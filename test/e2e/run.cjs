@@ -435,6 +435,31 @@ function streams(file) {
       await popup.close();
       await p.page.close();
     });
+    await check('18. a dubbed audio track has its own MP3 row, and it downloads as MP3', async () => {
+      const p = await openPage('dub.html');
+      const popup = await openPopup(p.tabId);
+      const card = '.card:has(.badge.hls)';
+      await popup.waitForSelector(card + ' .split .main', { timeout: 15000 });
+      await popup.click(card + ' .select');
+      const rows = await popup.$$eval('.pop[role=listbox] .item', (els) => els.map((e) => e.firstChild.textContent));
+      const at = rows.indexOf('M4A · Deutsch - dubbed');
+      expect(at >= 0 && rows[at + 1] === 'MP3 · Deutsch - dubbed · 192 kbps', 'dubbed MP3 row under its M4A row, got: ' + rows.join(' | '));
+      await popup.click('.pop[role=listbox] .item:has-text("MP3 · Deutsch - dubbed · 192 kbps")');
+      const before = files().length;
+      await popup.click(card + ' .split .main');
+      await waitFor(async () => {
+        if (await popup.$(card + ' .err')) throw new Error('failed: ' + await popup.$eval(card + ' .err', (e) => e.textContent));
+        return /Downloaded/.test(await popup.$eval(card, (c) => c.innerText).catch(() => ''));
+      }, 90000, 'dubbed MP3 Downloaded');
+      await waitFor(() => files().length > before, 10000, 'dubbed MP3 on disk');
+      const newest = files().map((f) => path.join(dlDir, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+      const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type', '-of', 'csv=p=0', newest]);
+      expect(r.stdout.toString().trim() === 'mp3,audio', 'dubbed MP3 should hold only MP3 audio, got: ' + r.stdout.toString().trim());
+      const { history } = await sw.evaluate(() => chrome.storage.local.get('history'));
+      expect(/\.mp3$/.test(history[0].filename), 'dubbed MP3 saved as "' + history[0].filename + '"');
+      await popup.close();
+      await p.page.close();
+    });
     await check('13. DASH pieces named like files (.m4v) get no FILE cards; the DASH card gets a frame', async () => {
       const d = await openPage('dashm4v.html');
       const popup = await openPopup(d.tabId);

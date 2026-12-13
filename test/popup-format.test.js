@@ -72,3 +72,9 @@ test('DASH jobs count pieces like HLS (not bytes of a piece count)', () => {
   assert.equal(progressText(job), '160/320 segments · 301 MB');
   assert.equal(progressFraction(job), 0.5);
 });
+
+test('optionLabel: an MP3 made from a named (dubbed) audio track shows the name and the bitrate', () => {
+  assert.equal(optionLabel({ group: 'audio', container: 'MP3', mp3Kbps: 192, bitrateKbps: 192, name: 'es-US - dubbed-auto' }), 'MP3 · es-US - dubbed-auto · 192 kbps');
+  assert.equal(optionLabel({ group: 'audio', container: 'M4A', name: 'es-US - dubbed-auto' }), 'M4A · es-US - dubbed-auto');
+  assert.equal(optionLabel({ group: 'audio', container: 'MP3', mp3Kbps: 320, bitrateKbps: 320 }), 'MP3 · 320 kbps');
+});

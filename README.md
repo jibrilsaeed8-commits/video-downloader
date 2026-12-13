@@ -11,7 +11,7 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 | Format | Detection | Download | Notes |
 |---|---|---|---|
 | MP4 / WebM / MOV direct | Yes | Yes | Via network sniffer + DOM scan |
-| HLS (`.m3u8`) | Yes | Yes — muxed to MP4, MP3 (320/192/128 kbps), or original audio (.m4a) | Separate audio renditions are merged in. Requires ffmpeg.wasm vendor files |
+| HLS (`.m3u8`) | Yes | Yes — muxed to MP4, MP3 (320/192/128 kbps), or original audio (.m4a); other named audio tracks (e.g. YouTube's dubbed languages) also as MP3 192 kbps | Separate audio renditions are merged in. Requires ffmpeg.wasm vendor files |
 | HLS encrypted (AES-128) / live | Detected | Disabled | Shown as a locked card |
 | DASH (`.mpd`) | Yes | Yes — muxed to MP4 (WEBM / MKV when the codecs need it), MP3 (320/192/128 kbps), or original audio (.m4a / .webm / .mka) | SegmentTemplate (incl. SegmentTimeline), SegmentList and SegmentBase. The longest period is used. Pieces named like files (e.g. `seg_12.m4v`) don't get their own cards. Protected (DRM) and live manifests are locked cards. Requires ffmpeg.wasm vendor files |
 | Vimeo public videos | Yes (extractor) | Yes | Progressive streams only |
