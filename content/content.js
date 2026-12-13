@@ -159,12 +159,55 @@
     if (e.target && e.target.tagName === 'VIDEO') scanDom();
   }, true);
 
+  // ─── Stream playlists named in page scripts (hints) ──────────────────────
+  // Sent as hint captures: the service worker probes them, and they only add
+  // qualities to a stream card of the same length; they never make a card.
+  const hintSeen = new Set();
+
+  function scanScripts() {
+    const find = globalThis.vdlFindM3u8Urls;
+    if (typeof find !== 'function') return;
+    const cap = find.MAX_SCAN_CHARS || 2000000;
+    const parts = [];
+    let length = 0;
+    for (const s of document.querySelectorAll('script:not([src])')) {
+      if (length >= cap) break;
+      const t = s.textContent || '';
+      if (!/\.m3u8/i.test(t)) continue;
+      parts.push(t);
+      length += t.length;
+    }
+    if (!parts.length) return;
+    for (const url of find(parts.join('\n'))) {
+      if (hintSeen.has(url)) continue;
+      hintSeen.add(url);
+      try {
+        chrome.runtime.sendMessage({
+          type: 'addCapture',
+          entry: {
+            url,
+            kind: 'hls',
+            source: 'script',
+            hint: true,
+            pageUrl: location.href,
+            pageTitle: document.title,
+            extractor: false,
+          },
+        }).catch(() => {});
+      } catch (_) {
+        // Extension may be reloaded — swallow silently
+      }
+    }
+  }
+
   // ─── Force detection (popup → SW → every frame) ──────────────────────────
   chrome.runtime.onMessage.addListener(function (msg) {
     if (msg && msg.type === 'vdl.rescan') {
       seen.clear();
+      hintSeen.clear();
       lastMain = '';
       scanDom();
+      scanScripts();
     }
   });
 
@@ -172,6 +215,11 @@
   // Runs at document_start, so scan again once the DOM is parsed.
   scanDom();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', scanDom, { once: true });
+    document.addEventListener('DOMContentLoaded', function () {
+      scanDom();
+      scanScripts();
+    }, { once: true });
+  } else {
+    scanScripts();
   }
 })();
