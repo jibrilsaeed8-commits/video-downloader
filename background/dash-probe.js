@@ -4,6 +4,7 @@
  */
 
 import { parseMpd, dashPieces } from '../offscreen/mpd-parser.js';
+import { PROBE_TIMEOUT_MS } from './hls-probe.js';
 
 /** Bigger answers are not manifests worth reading (and would stall the worker). */
 const MAX_MPD_CHARS = 10 * 1024 * 1024;
@@ -15,9 +16,9 @@ const MAX_MPD_CHARS = 10 * 1024 * 1024;
  *   `{ok, kind:'dash', duration, live, encrypted, video, audio, hosts, pieces}`;
  *   `pieces` (see dashPieces) lets the sniffer drop this stream's pieces.
  */
-export async function probeDash(url, fetchImpl = fetch) {
+export async function probeDash(url, fetchImpl = fetch, timeoutMs = PROBE_TIMEOUT_MS) {
   try {
-    const resp = await fetchImpl(url, { credentials: 'omit' });
+    const resp = await fetchImpl(url, { credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) });
     if (!resp.ok) return { ok: false };
     const text = await resp.text();
     if (text.length > MAX_MPD_CHARS || !/<([\w.-]+:)?MPD[\s>]/.test(text)) return { ok: false };

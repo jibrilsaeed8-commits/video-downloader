@@ -44,23 +44,75 @@ export function isAbort(err) {
   return !!err && (err.name === 'AbortError' || err.message === 'cancelled');
 }
 
+/** A request that gets no answer and no data for this long is given up and retried. */
+export const STALL_MS = 30000;
+
+class StallError extends Error {
+  constructor(what) { super(what + ' stalled: no data for a while'); }
+}
+
+/**
+ * One fetch whose body is read in chunks. It is abandoned (StallError) when
+ * no answer or no new data arrives for `stallMs`; a body that keeps arriving
+ * is never cut off, so a large single-file download still works.
+ * @returns {Promise<{resp: Response, buf?: ArrayBuffer}>}  `buf` only when ok
+ */
+async function fetchOnce(url, init, stallMs, what) {
+  const ctrl = new AbortController();
+  const outer = init && init.signal;
+  const onAbort = () => ctrl.abort();
+  if (outer) outer.addEventListener('abort', onAbort, { once: true });
+  let timer = null;
+  let stalled = false;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { stalled = true; ctrl.abort(); }, stallMs);
+  };
+  try {
+    arm();
+    const resp = await fetch(url, { ...init, signal: ctrl.signal });
+    if (!resp.ok) return { resp };
+    if (!resp.body || typeof resp.body.getReader !== 'function') return { resp, buf: await resp.arrayBuffer() };
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      arm();
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+    return { resp, buf: out.buffer };
+  } catch (err) {
+    if (stalled && !(outer && outer.aborted)) throw new StallError(what);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (outer) outer.removeEventListener('abort', onAbort);
+  }
+}
+
 /**
  * fetch() → ArrayBuffer with retry + exponential backoff (500ms, 1s, 2s…).
- * Network errors and RETRYABLE_STATUS are retried; aborts never are.
+ * Network errors, stalls and RETRYABLE_STATUS are retried; aborts never are.
  * @param {string} url
  * @param {RequestInit} init
- * @param {{retries?: number, what?: string, baseDelayMs?: number}} [opts]
+ * @param {{retries?: number, what?: string, baseDelayMs?: number, stallMs?: number}} [opts]
  * @returns {Promise<ArrayBuffer>}
  */
 export async function fetchBytes(url, init, opts = {}) {
-  const { retries = 3, what = 'Request', baseDelayMs = 500 } = opts;
+  const { retries = 3, what = 'Request', baseDelayMs = 500, stallMs = STALL_MS } = opts;
   const signal = init && init.signal;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (signal && signal.aborted) throw abortError();
     try {
-      const resp = await fetch(url, init);
-      if (resp.ok) return await resp.arrayBuffer();
+      const { resp, buf } = await fetchOnce(url, init, stallMs, what);
+      if (resp.ok) return buf;
       lastErr = new HttpError(resp.status, what);
       if (!RETRYABLE_STATUS.has(resp.status)) throw lastErr;
     } catch (err) {

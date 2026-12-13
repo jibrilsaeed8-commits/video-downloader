@@ -289,3 +289,18 @@ test('dashPieces: at most 500 patterns', () => {
   const pieces = dashPieces(`<MPD type="static" mediaPresentationDuration="PT600S">${periods}</MPD>`, 'https://h.test/a/m.mpd');
   assert.equal(pieces.patterns.length, 500);
 });
+
+test('a manifest that lists absurdly many pieces is refused quickly, not expanded', () => {
+  const huge = mpd('duration="PT10S"', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="t-$Time$.m4s" timescale="1000"><SegmentTimeline><S t="0" d="1" r="1000000000"/></SegmentTimeline></SegmentTemplate>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`);
+  const t0 = Date.now();
+  assert.throws(() => mpdSegments(huge, MPD_URL, '0/0/0'), /too many pieces/);
+  const long = mpd('', `<AdaptationSet mimeType="video/mp4">
+    <SegmentTemplate media="n-$Number$.m4s" duration="1" timescale="1000"/>
+    <Representation id="v" bandwidth="1"/>
+  </AdaptationSet>`, 'mediaPresentationDuration="P3650D"');
+  assert.throws(() => mpdSegments(long, MPD_URL, '0/0/0'), /too many pieces/);
+  assert.ok(Date.now() - t0 < 1000, 'refused in ' + (Date.now() - t0) + ' ms');
+});

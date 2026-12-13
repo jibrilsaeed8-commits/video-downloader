@@ -78,3 +78,35 @@ test('downloadSegments: external abort rejects with cancelled', async () => {
   ctrl.abort();
   await assert.rejects(p, /cancelled/);
 });
+
+/** A fetch that never answers until it is aborted. */
+const hangingFetch = (counter) => (url, init) => new Promise((_, reject) => {
+  counter.calls++;
+  init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+});
+
+test('fetchBytes gives up on a request that stalls, and retries it', async () => {
+  const c = { calls: 0 };
+  globalThis.fetch = hangingFetch(c);
+  await assert.rejects(fetchBytes('https://x/a', {}, { retries: 1, baseDelayMs: 1, stallMs: 30, what: 'Segment 3' }), /Segment 3 stalled/);
+  assert.equal(c.calls, 2);
+});
+
+test('fetchBytes: a body that keeps arriving is never cut off, however long it takes', async () => {
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    async start(ctrl) {
+      for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 20)); ctrl.enqueue(new Uint8Array([65 + i])); }
+      ctrl.close();
+    },
+  }));
+  const buf = await fetchBytes('https://x/a', {}, { retries: 0, stallMs: 60 });
+  assert.equal(new TextDecoder().decode(buf), 'ABCDEF');
+});
+
+test('fetchBytes: cancelling still wins over a stall', async () => {
+  const c = { calls: 0 };
+  globalThis.fetch = hangingFetch(c);
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(), 10);
+  await assert.rejects(fetchBytes('https://x/a', { signal: ctrl.signal }, { retries: 3, stallMs: 1000 }), (e) => e.name === 'AbortError');
+});

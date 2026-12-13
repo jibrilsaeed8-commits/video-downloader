@@ -366,6 +366,16 @@ function rangeOf(s) {
   return b >= a ? { offset: a, length: b - a + 1 } : null;
 }
 
+/**
+ * Most pieces one quality may list (about 55 hours of 1 s pieces). A broken or
+ * hostile manifest can ask for billions: refuse it rather than run out of memory.
+ */
+export const MAX_PIECES = 200000;
+
+function tooManyPieces() {
+  return new Error('This DASH quality lists too many pieces');
+}
+
 function templateSegments(m, x, nodes) {
   const timescale = num(inherited(nodes, 'timescale')) || 1;
   const startNumber = num(inherited(nodes, 'startNumber'));
@@ -396,6 +406,7 @@ function templateSegments(m, x, nodes) {
         const stop = next != null ? next : end;
         r = stop != null ? Math.max(0, Math.ceil((stop - t) / d - 1e-9) - 1) : 0;
       }
+      if (segments.length + r + 1 > MAX_PIECES) throw tooManyPieces();
       for (let k = 0; k <= r; k++) {
         segments.push({ url: url(media, { Number: number, Time: t }) });
         number++;
@@ -410,6 +421,7 @@ function templateSegments(m, x, nodes) {
   const endNumber = num(inherited(nodes, 'endNumber'));
   let count = Math.ceil((end - pto) / duration - 1e-9);
   if (endNumber != null) count = Math.min(count, endNumber - first + 1);
+  if (count > MAX_PIECES) throw tooManyPieces();
   for (let k = 0; k < count; k++) {
     segments.push({ url: url(media, { Number: first + k, Time: k * duration }) });
   }

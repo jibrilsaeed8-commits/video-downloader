@@ -5,8 +5,11 @@
 
 import { parseM3U8 } from '../offscreen/m3u8-parser.js';
 
-async function fetchText(url, fetchImpl) {
-  const resp = await fetchImpl(url, { credentials: 'omit' });
+/** A probe gives up on a server that doesn't answer in this long. */
+export const PROBE_TIMEOUT_MS = 20000;
+
+async function fetchText(url, fetchImpl, timeoutMs) {
+  const resp = await fetchImpl(url, { credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) });
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
   return resp.text();
 }
@@ -27,9 +30,9 @@ function mediaFacts(parsed) {
  *   master: {ok, kind:'master', variants, audioOnly, duration, encrypted, live, segments}
  *   media:  {ok, kind:'media', duration, encrypted, live, segments}
  */
-export async function probeHls(url, fetchImpl = fetch) {
+export async function probeHls(url, fetchImpl = fetch, timeoutMs = PROBE_TIMEOUT_MS) {
   try {
-    const parsed = parseM3U8(await fetchText(url, fetchImpl), url);
+    const parsed = parseM3U8(await fetchText(url, fetchImpl, timeoutMs), url);
     if (parsed.kind === 'media') {
       return { ok: true, kind: 'media', ...mediaFacts(parsed) };
     }
@@ -45,7 +48,7 @@ export async function probeHls(url, fetchImpl = fetch) {
     };
     // Variants of one master share duration/encryption/liveness: read the first.
     if (parsed.variants.length) {
-      const first = parseM3U8(await fetchText(parsed.variants[0].url, fetchImpl), parsed.variants[0].url);
+      const first = parseM3U8(await fetchText(parsed.variants[0].url, fetchImpl, timeoutMs), parsed.variants[0].url);
       if (first.kind === 'media') Object.assign(info, mediaFacts(first));
     }
     return info;

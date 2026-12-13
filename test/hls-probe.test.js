@@ -46,3 +46,15 @@ test('AES key → encrypted', async () => {
   const r = await probeHls('https://h.test/e.m3u8', fakeFetch({ 'https://h.test/e.m3u8': body }));
   assert.equal(r.encrypted, true);
 });
+
+test('probeHls gives up on a server that never answers', async () => {
+  let deadline = false;
+  const hang = (url, init) => new Promise((_, reject) => {
+    deadline = Boolean(init && init.signal);
+    if (deadline) init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    else setTimeout(() => reject(new Error('test: the probe set no deadline')), 200);
+  });
+  const r = await probeHls('https://h.test/slow.m3u8', hang, 30);
+  assert.equal(r.ok, false);
+  assert.ok(deadline, 'the request had a deadline');
+});

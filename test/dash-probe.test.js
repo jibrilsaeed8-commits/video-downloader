@@ -45,3 +45,16 @@ test('probeDash: a body with no <MPD, or over 10 MB, is {ok:false} without parsi
   assert.deepEqual(await probeDash(URL_, fake('<html>' + '</div>'.repeat(100000) + '</html>')), { ok: false });
   assert.deepEqual(await probeDash(URL_, fake(MPD + ' '.repeat(10 * 1024 * 1024))), { ok: false });
 });
+
+test('probeDash gives up on a server that never answers', async () => {
+  const { probeDash } = await import('../background/dash-probe.js');
+  let deadline = false;
+  const hang = (url, init) => new Promise((_, reject) => {
+    deadline = Boolean(init && init.signal);
+    if (deadline) init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    else setTimeout(() => reject(new Error('test: the probe set no deadline')), 200);
+  });
+  const r = await probeDash('https://d.test/slow.mpd', hang, 30);
+  assert.equal(r.ok, false);
+  assert.ok(deadline, 'the request had a deadline');
+});
