@@ -531,6 +531,8 @@ function streams(file) {
       }
       expect(seen.length >= 3 && seen.every((v, i) => i === 0 || v - seen[i - 1] === 1),
         'timer ticks one second at a time: ' + seen.join(','));
+      const line = await popup.$eval(card + ' .prog-text', (t) => t.innerText);
+      expect(/^● Recording \d+:\d\d( · [\d.]+ [KMG]?B)?$/.test(line), 'recording line: "' + line + '"');
       await popup.click(card + ' button:text("Stop")');
       // "Saving recording · 0:07": no red dot on it.
       const saving = await popup.waitForSelector(card + ' .prog-text.saving', { timeout: 3000 }).catch(() => null);

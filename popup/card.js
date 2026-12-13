@@ -216,11 +216,13 @@ function patchRecording(text, job, suffix) {
   const r = recordingParts(job, Date.now(), shownSeconds.get(job.id) || 0);
   shownSeconds.set(job.id, r.seconds);
   text.classList.toggle('saving', r.saving);
-  text.replaceChildren(...(r.saving
+  const parts = r.saving
     ? ['Saving recording · ', h('b', { class: 'rec-time', text: r.time })]
     : [h('span', { class: 'rec-dot', text: '●' }), ' Recording ', h('b', { class: 'rec-time', text: r.time }),
-      r.meta ? h('span', { class: 'rec-meta', text: ' · ' + r.meta }) : null]),
-  suffix ? h('span', { class: 'rec-meta', text: suffix }) : null);
+      r.meta && h('span', { class: 'rec-meta', text: ' · ' + r.meta })];
+  if (suffix) parts.push(h('span', { class: 'rec-meta', text: suffix }));
+  // Drop the gaps: replaceChildren would print a null as text.
+  text.replaceChildren(...parts.filter(Boolean));
 }
 
 /** True when starting this option should ask first (very large HLS). */
