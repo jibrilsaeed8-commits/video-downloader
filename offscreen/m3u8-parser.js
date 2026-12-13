@@ -185,6 +185,7 @@ export function parseM3U8(text, baseUrl) {
   var pendingByteRange = null;
   var byteRangeOffset = 0; // running offset for relative byte-ranges
   var lastMapKey = null; // skip repeats of the same init segment
+  var nextSeq = 0; // EXT-X-MEDIA-SEQUENCE of the next media segment
 
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
@@ -195,6 +196,10 @@ export function parseM3U8(text, baseUrl) {
       continue;
     }
 
+    if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+      nextSeq = parseInt(line.slice('#EXT-X-MEDIA-SEQUENCE:'.length), 10) || 0;
+      continue;
+    }
     if (line.startsWith('#EXT-X-KEY:')) {
       var keyAttrs = parseAttrs(line.slice('#EXT-X-KEY:'.length));
       if (keyAttrs['METHOD'] && keyAttrs['METHOD'] !== 'NONE') {
@@ -244,6 +249,7 @@ export function parseM3U8(text, baseUrl) {
         var seg = {
           url: resolveUrl(line, baseUrl),
           duration: pendingDuration,
+          seq: nextSeq++,
         };
         if (pendingByteRange) {
           seg.byteRange = pendingByteRange;

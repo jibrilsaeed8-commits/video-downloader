@@ -139,3 +139,19 @@ test('master: FRAME-RATE kept as frameRate', () => {
   assert.equal(r.variants[0].frameRate, 59.94);
   assert.equal(r.variants[1].frameRate, null);
 });
+
+test('media segments carry seq from EXT-X-MEDIA-SEQUENCE; init segments do not', () => {
+  const r = parseM3U8([
+    '#EXTM3U', '#EXT-X-TARGETDURATION:4', '#EXT-X-MEDIA-SEQUENCE:100',
+    '#EXT-X-MAP:URI="init.mp4"',
+    '#EXTINF:4,', 'a.m4s', '#EXTINF:4,', 'b.m4s', '#EXTINF:4,', 'c.m4s',
+  ].join('\n'), BASE);
+  assert.equal(r.segments[0].init, true);
+  assert.equal(r.segments[0].seq, undefined);
+  assert.deepEqual(r.segments.filter((s) => !s.init).map((s) => s.seq), [100, 101, 102]);
+});
+
+test('media sequence defaults to 0', () => {
+  const r = parseM3U8(['#EXTM3U', '#EXTINF:4,', 'a.ts', '#EXTINF:4,', 'b.ts', '#EXTINF:4,', 'c.ts'].join('\n'), BASE);
+  assert.deepEqual(r.segments.map((s) => s.seq), [0, 1, 2]);
+});

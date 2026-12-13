@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  takeNew, partFull, audioCutIndex, refreshDelayMs, PART_SECONDS, PART_BYTES, START_WINDOW_SECONDS,
+} from '../offscreen/live-track.js';
+
+const pieces = (from, n, dur = 4) => Array.from({ length: n }, (_, i) => ({ url: 'p' + (from + i), duration: dur, seq: from + i }));
+
+test('limits match the spec', () => {
+  assert.equal(PART_SECONDS, 1800);
+  assert.equal(PART_BYTES, 1024 ** 3);
+  assert.equal(START_WINDOW_SECONDS, 30);
+});
+
+test('first fetch takes only the newest pieces covering up to 30 s', () => {
+  const st = { lastSeq: null };
+  const r = takeNew(st, pieces(0, 10));
+  assert.deepEqual(r.fresh.map((s) => s.seq), [3, 4, 5, 6, 7, 8, 9]); // 28 s
+  assert.equal(r.missed, 0);
+  assert.equal(st.lastSeq, 9);
+});
+
+test('first fetch takes at least one piece even when it is longer than the window', () => {
+  const r = takeNew({ lastSeq: null }, pieces(0, 3, 40));
+  assert.deepEqual(r.fresh.map((s) => s.seq), [2]);
+});
+
+test('the same window twice adds nothing; an advanced window adds only the new pieces', () => {
+  const st = { lastSeq: null };
+  takeNew(st, pieces(0, 10));
+  assert.deepEqual(takeNew(st, pieces(0, 10)).fresh, []);
+  assert.deepEqual(takeNew(st, pieces(2, 10)).fresh.map((s) => s.seq), [10, 11]);
+  assert.equal(st.lastSeq, 11);
+});
+
+test('a window that jumped past unseen pieces counts them as missed', () => {
+  const st = { lastSeq: 9 };
+  const r = takeNew(st, pieces(15, 3));
+  assert.deepEqual(r.fresh.map((s) => s.seq), [15, 16, 17]);
+  assert.equal(r.missed, 5);
+});
+
+test('init: the last init segment before the first fresh piece', () => {
+  const list = [{ init: true, url: 'i1' }, ...pieces(0, 2), { init: true, url: 'i2' }, ...pieces(2, 2)];
+  const st = { lastSeq: 2 };
+  assert.equal(takeNew(st, list).init.url, 'i2');
+  assert.equal(takeNew({ lastSeq: 0 }, list).init.url, 'i1');
+  assert.equal(takeNew({ lastSeq: null }, pieces(0, 2)).init, null);
+});
+
+test('partFull at 30 minutes or 1 GB', () => {
+  assert.equal(partFull({ seconds: 1800, bytes: 0 }), true);
+  assert.equal(partFull({ seconds: 10, bytes: 1024 ** 3 }), true);
+  assert.equal(partFull({ seconds: 10, bytes: 10 }), false);
+  assert.equal(partFull({ seconds: 8, bytes: 0 }, { seconds: 8, bytes: 1e9 }), true);
+});
+
+test('audioCutIndex: largest count whose running total fits the video time', () => {
+  assert.equal(audioCutIndex([2, 2, 2, 2], 4), 2);
+  assert.equal(audioCutIndex([2, 2, 2, 2], 5), 2);
+  assert.equal(audioCutIndex([2, 2], 99), 2);
+  assert.equal(audioCutIndex([5], 4), 0);
+});
+
+test('refresh every half target duration, 1-6 s', () => {
+  assert.equal(refreshDelayMs(2), 1000);
+  assert.equal(refreshDelayMs(4), 2000);
+  assert.equal(refreshDelayMs(20), 6000);
+  assert.equal(refreshDelayMs(0), 1000);
+});

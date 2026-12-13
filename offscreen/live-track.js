@@ -1,0 +1,74 @@
+/**
+ * live-track.js — pure decisions for recording a live HLS playlist: which
+ * pieces of a refreshed playlist are new, when a part is full, where the
+ * audio track cuts, and how often to refresh. No I/O here.
+ */
+'use strict';
+
+/** A part is saved after this much media… */
+export const PART_SECONDS = 1800;
+/** …or once its pieces reach this many bytes, whichever comes first. */
+export const PART_BYTES = 1024 ** 3;
+/** A recording starts with up to this many seconds of already-listed pieces. */
+export const START_WINDOW_SECONDS = 30;
+
+/**
+ * The pieces of a refreshed media playlist not taken before.
+ * @param {{lastSeq: number|null}} state  mutated: the highest seq taken
+ * @param {Array<{seq?: number, duration?: number, init?: boolean, url: string}>} segments
+ * @param {number} [startWindow]
+ * @returns {{fresh: object[], init: object|null, missed: number}}
+ *   `init`: the last init segment before the first fresh piece, or null.
+ *   `missed`: pieces that slid out of the window before they were seen.
+ */
+export function takeNew(state, segments, startWindow = START_WINDOW_SECONDS) {
+  const media = segments.filter((s) => !s.init);
+  let fresh;
+  let missed = 0;
+  if (state.lastSeq == null) {
+    let start = media.length;
+    let secs = 0;
+    while (start > 0) {
+      const d = media[start - 1].duration || 0;
+      if (start < media.length && secs + d > startWindow) break;
+      secs += d;
+      start--;
+    }
+    fresh = media.slice(start);
+  } else {
+    fresh = media.filter((s) => s.seq > state.lastSeq);
+    if (fresh.length && fresh[0].seq > state.lastSeq + 1) missed = fresh[0].seq - state.lastSeq - 1;
+  }
+  let init = null;
+  if (fresh.length) {
+    state.lastSeq = fresh[fresh.length - 1].seq;
+    for (const s of segments) {
+      if (s === fresh[0]) break;
+      if (s.init) init = s;
+    }
+  }
+  return { fresh, init, missed };
+}
+
+/** True once a part holds PART_SECONDS of media or PART_BYTES of pieces. */
+export function partFull(part, limits = { seconds: PART_SECONDS, bytes: PART_BYTES }) {
+  return part.seconds >= limits.seconds || part.bytes >= limits.bytes;
+}
+
+/** How many audio pieces go into a part that ends at `videoSeconds`. */
+export function audioCutIndex(audioDurations, videoSeconds) {
+  let total = 0;
+  let n = 0;
+  for (const d of audioDurations) {
+    if (total + d > videoSeconds + 1e-6) break;
+    total += d;
+    n++;
+  }
+  return n;
+}
+
+/** Refresh every half target duration, kept between 1 and 6 seconds. */
+export function refreshDelayMs(targetDuration) {
+  const half = (Number(targetDuration) || 0) / 2;
+  return Math.round(Math.min(6, Math.max(1, half)) * 1000);
+}
