@@ -88,3 +88,22 @@ test('ignoredCapture: page-scan audio files (UI sounds) are dropped like on the 
   }
   assert.equal(ignoredCapture({ url: 'https://site.test/a.mp3', kind: 'progressive', extractor: true }), false);
 });
+
+test('reachesPrivate: a public page can\'t point the extension at the local network', async () => {
+  const { reachesPrivate } = await import('../background/media-utils.js');
+  const pub = 'https://site.test/watch';
+  for (const url of ['http://localhost/a.mp4', 'http://127.0.0.1:8080/a.mp4', 'http://10.0.0.5/a.mp4',
+    'http://172.16.4.1/a.mp4', 'http://172.31.255.1/a.mp4', 'http://192.168.1.1/admin', 'http://169.254.169.254/latest',
+    'http://100.64.0.1/a.mp4', 'http://0.0.0.0/a.mp4', 'http://nas.local/a.mp4', 'http://[::1]/a.mp4',
+    'http://[fd00::1]/a.mp4', 'http://[fe80::1]/a.mp4', 'http://[::ffff:192.168.1.1]/a.mp4', 'http://dev.localhost/a.mp4']) {
+    assert.equal(reachesPrivate({ url, pageUrl: pub }), true, url);
+  }
+  for (const url of ['https://cdn.test/a.mp4', 'http://172.32.0.1/a.mp4', 'http://8.8.8.8/a.mp4', 'https://localhost.example.com/a.mp4']) {
+    assert.equal(reachesPrivate({ url, pageUrl: pub }), false, url);
+  }
+  // A page on the local network (a home media server) keeps its own videos.
+  assert.equal(reachesPrivate({ url: 'http://192.168.1.20/v.mp4', pageUrl: 'http://192.168.1.20/' }), false);
+  assert.equal(reachesPrivate({ url: 'http://127.0.0.1:8765/v.mp4', pageUrl: 'http://127.0.0.1:8765/index.html' }), false);
+  // Page unknown: treat it as public.
+  assert.equal(reachesPrivate({ url: 'http://192.168.1.1/a.mp4', pageUrl: null }), true);
+});

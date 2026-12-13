@@ -70,3 +70,12 @@ test('checkFile: an audio file (e.g. a UI sound with no file ending) is flagged 
   const v = fakeFetch(206, { 'content-type': 'video/mp4', 'content-range': 'bytes 0-0/9' });
   assert.equal((await checkFile('https://x.test/v', v)).notMedia, false);
 });
+
+test('checkFile sends no cookies: a page must not get credentialed requests out of the extension', async () => {
+  let init;
+  await checkFile('https://x.test/clip.mp4', async (_url, i) => {
+    init = i;
+    return { ok: true, status: 206, headers: new Map([['content-type', 'video/mp4'], ['content-range', 'bytes 0-0/10']]) };
+  });
+  assert.equal(init.credentials, 'omit');
+});

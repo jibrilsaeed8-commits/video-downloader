@@ -26,7 +26,7 @@ export async function checkFile(url, fetchImpl = fetch) {
   try {
     const res = await fetchImpl(url, {
       headers: { Range: 'bytes=0-0' },
-      credentials: 'include',
+      credentials: 'omit', // a page must not get credentialed requests out of the extension
       signal: ctrl ? ctrl.signal : undefined,
     });
     if (!res.ok) return null;

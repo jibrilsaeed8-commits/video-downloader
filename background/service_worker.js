@@ -16,6 +16,7 @@ import {
   isSegmentUrl,
   isExtractorOwned,
   ignoredCapture,
+  reachesPrivate,
   tabDashPieces,
   isDashPieceCapture,
   dedupKey,
@@ -178,6 +179,7 @@ function persistCaptures(tabId) {
 const referers = createRefererRules(chrome.declarativeNetRequest);
 
 function addCapture(tabId, entry) {
+  if (reachesPrivate(entry)) return; // never request the local network for a public page
   if (!captureMap.has(tabId)) captureMap.set(tabId, []);
   const entries = captureMap.get(tabId);
   // A piece of a DASH stream on this page (e.g. seg_12.m4v): the DASH card covers it.
@@ -698,7 +700,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // --- from content scripts ---
   if (type === 'addCapture') {
-    const tabId = message.tabId != null ? message.tabId : sender.tab?.id;
+    // A content script always speaks for its own tab; only the extension's own pages may name one.
+    const tabId = sender.tab ? sender.tab.id : message.tabId;
     const partial = message.entry || {};
     if (tabId == null || typeof partial.url !== 'string' || !partial.url) {
       sendResponse({ ok: false, error: 'tabId and url required' });
