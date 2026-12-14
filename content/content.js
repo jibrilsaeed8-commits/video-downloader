@@ -30,6 +30,11 @@
   function durationOf(el) {
     return el && el.tagName === 'VIDEO' && isFinite(el.duration) && el.duration > 0 ? el.duration : null;
   }
+  /** The picture size of the file `url`, when `el` is playing that very file. */
+  function sizeOf(el, url) {
+    if (!el || el.tagName !== 'VIDEO' || el.currentSrc !== url || !(el.videoWidth > 0 && el.videoHeight > 0)) return {};
+    return { width: el.videoWidth, height: el.videoHeight };
+  }
 
   // ─── Send a URL to the service worker ────────────────────────────────────
   // Re-sent once when its duration becomes known; the SW merges the fields.
@@ -54,6 +59,7 @@
           extractor: false,
           thumbnail: pageThumb(el),
           duration,
+          ...sizeOf(el, url),
         },
       }).catch(() => {});
     } catch (_) {

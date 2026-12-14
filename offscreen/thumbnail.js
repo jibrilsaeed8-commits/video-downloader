@@ -4,7 +4,9 @@
  *
  * Files: the first few MB are fetched (the SW's Referer rule applies) and
  * decoded by a <video> element; a blob is same-origin, so the canvas isn't
- * tainted. HLS: the first segment (plus init segment) is decoded the same way
+ * tainted. An MP4/MOV whose index comes after its media data (most camera
+ * files) gets the index fetched from there and joined on (mov-head.js); a
+ * codec the browser can't decode (ProRes…) goes to ffmpeg while it's free. HLS: the first segment (plus init segment) is decoded the same way
  * when it is fragmented MP4, else by ffmpeg (MPEG-TS) — only while ffmpeg is
  * free, so a preview never waits behind a download. DASH: the manifest's
  * smallest video quality, init piece + first piece (or the start of the file).
@@ -13,12 +15,15 @@
 import { fetchMediaPlaylist, downloadSegments } from './hls-downloader.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { mpdSegments } from './mpd-parser.js';
+import { indexAfterMedia, moovIn, playableHead } from './mov-head.js';
 
 /** Frame width in px; the card shows it at 88px (×2 for sharp screens). */
 const WIDTH = 240;
 const JPEG_QUALITY = 0.72;
 /** Bytes of a file fetched for its frame (enough for the start of most MP4/WebM). */
 const FILE_BYTES = 4 * 1024 * 1024;
+/** Most bytes read for an index that comes after the media data (hours of video fit). */
+const INDEX_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
 
 /** Seek a little in, past black intro frames, but stay inside the fetched part. */
@@ -31,6 +36,37 @@ export function frameTime(duration) {
 async function readPrefix(url, max, signal) {
   const res = await fetch(url, { signal, credentials: 'include', headers: { Range: 'bytes=0-' + (max - 1) } });
   if (!res.ok) throw new Error('HTTP ' + res.status);
+  return readBody(res, max);
+}
+
+/** Up to `max` bytes of a URL from `start`; null when the server doesn't send that range. */
+async function readRange(url, start, max, signal) {
+  const res = await fetch(url, { signal, credentials: 'include', headers: { Range: 'bytes=' + start + '-' + (start + max - 1) } });
+  if (res.status !== 206 || !(res.headers.get('content-range') || '').startsWith('bytes ' + start + '-')) {
+    res.body?.cancel().catch(() => {});
+    return null;
+  }
+  return join(await readBody(res, max));
+}
+
+function join(chunks) {
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** Start of a file, made decodable when its index comes after the media data. */
+async function fileHead(url, signal) {
+  const head = join(await readPrefix(url, FILE_BYTES, signal)).subarray(0, FILE_BYTES);
+  const where = indexAfterMedia(head);
+  if (!where) return head;
+  const tail = await readRange(url, where.after, INDEX_BYTES, signal).catch(() => null);
+  const moov = tail && moovIn(tail);
+  return moov ? playableHead(head, where.mdatAt, where.mdatHeader, moov) : head;
+}
+
+async function readBody(res, max) {
   const reader = res.body.getReader();
   const chunks = [];
   let n = 0;
@@ -59,7 +95,10 @@ function once(target, ok, bad, signal) {
   });
 }
 
-/** Decode a frame from video bytes with a <video> element; null if it can't. */
+/**
+ * Decode a frame from video bytes with a <video> element; null if it can't.
+ * @returns {Promise<{dataUrl: string, width: number, height: number}|null>}
+ */
 async function frameFromBytes(parts, signal) {
   const src = URL.createObjectURL(new Blob(parts, { type: 'video/mp4' }));
   const video = document.createElement('video');
@@ -80,7 +119,7 @@ async function frameFromBytes(parts, signal) {
     canvas.width = WIDTH;
     canvas.height = Math.max(1, Math.round(WIDTH * video.videoHeight / video.videoWidth));
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+    return { dataUrl: canvas.toDataURL('image/jpeg', JPEG_QUALITY), width: video.videoWidth, height: video.videoHeight };
   } catch {
     return null;
   } finally {
@@ -146,21 +185,26 @@ async function dashParts(url, key, signal) {
 /**
  * @param {{kind: 'file'|'hls'|'dash', url: string, key?: string}} target
  * @param {() => boolean} ffmpegFree  true when no download is using ffmpeg
- * @returns {Promise<{dataUrl: string|null, busy?: boolean}>}
+ * @returns {Promise<{dataUrl: string|null, width?: number, height?: number, busy?: boolean}>}
+ *          width/height: the video's size, when a <video> element decoded it
  */
 export async function grabFrame(target, ffmpegFree) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     if (target.kind === 'file') {
-      return { dataUrl: await frameFromBytes(await readPrefix(target.url, FILE_BYTES, ctrl.signal), ctrl.signal) };
+      const head = await fileHead(target.url, ctrl.signal);
+      const frame = await frameFromBytes([head], ctrl.signal);
+      if (frame) return frame;
+      if (!ffmpegFree()) return { dataUrl: null, busy: true };
+      return { dataUrl: await frameWithFfmpeg([head]) };
     }
     const { parts, fmp4 } = target.kind === 'dash'
       ? { parts: await dashParts(target.url, target.key, ctrl.signal), fmp4: true }
       : await hlsParts(target.url, ctrl.signal);
     if (fmp4) {
-      const dataUrl = await frameFromBytes(parts, ctrl.signal);
-      if (dataUrl) return { dataUrl };
+      const frame = await frameFromBytes(parts, ctrl.signal);
+      if (frame) return frame;
     }
     if (!ffmpegFree()) return { dataUrl: null, busy: true };
     return { dataUrl: await frameWithFfmpeg(parts) };

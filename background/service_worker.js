@@ -141,6 +141,8 @@ async function grabFrameFor(tabId, target, key) {
   const e = (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
   if (!e) return;
   e.frame = reply.dataUrl;
+  // The decoded size names the quality of a file the page never played.
+  if (!e.height && reply.width > 0 && reply.height > 0) { e.width = reply.width; e.height = reply.height; }
   persistCaptures(tabId);
   tabChanged(tabId);
 }

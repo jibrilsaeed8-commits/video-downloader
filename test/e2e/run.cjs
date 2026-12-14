@@ -3,6 +3,8 @@
 //
 //   npm run e2e
 //
+//   E2E_ONLY=25 npm run e2e    (only case 25; "25,7" for several)
+//
 // Needs: `npm i` (playwright-core), a Playwright Chromium build
 // (npx playwright-core install chromium), and ffmpeg + ffprobe on PATH.
 // Skips (exit 0) with a message when any of those is missing.
@@ -37,7 +39,10 @@ function skip(why) {
 }
 
 const results = [];
+/** E2E_ONLY=25 (or "25,7") runs only the cases with those numbers. */
+const ONLY = (process.env.E2E_ONLY || '').split(',').map((n) => n.trim()).filter(Boolean);
 async function check(name, fn) {
+  if (ONLY.length && !ONLY.includes(name.split('.')[0])) return;
   try {
     await fn();
     results.push([name, true]);
@@ -323,6 +328,21 @@ function streams(file) {
       }
       await popup.close();
       await strict.page.close();
+    });
+    await check('25. MOV files: a preview frame even with the index at the end or ProRes; the quality shows', async () => {
+      const mov = await openPage('mov.html');
+      await mov.page.waitForTimeout(1500);
+      const popup = await openPopup(mov.tabId);
+      // Both cards carry the page title: tell them apart by length.
+      const card = (name) => '.card:has(.badge.file):has-text("' + { clipend: '0:40', prores: '0:25' }[name] + '")';
+      for (const name of ['clipend', 'prores']) {
+        const img = card(name) + ' .thumb img.cover';
+        await waitFor(async () => (await popup.$eval(img, (i) => i.src).catch(() => '')).startsWith('data:image/jpeg'), 45000, name + ' frame');
+      }
+      const sel = await popup.$eval(card('clipend') + ' .select', (b) => b.innerText);
+      expect(/720p/.test(sel), 'the H.264 MOV should show 720p, got "' + sel + '"');
+      await popup.close();
+      await mov.page.close();
     });
     await check('11. qualities named in the page script join the stream card', async () => {
       const mq = await openPage('multiq.html');
