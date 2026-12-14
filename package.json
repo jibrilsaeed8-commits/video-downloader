@@ -5,7 +5,8 @@
   "description": "Dev-only manifest for tests; the extension itself has no npm dependencies.",
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
-    "e2e": "node test/e2e/run.cjs"
+    "e2e": "node test/e2e/run.cjs",
+    "build": "node scripts/build.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0"

@@ -1,12 +1,16 @@
-// End-to-end tests: load the unpacked extension in Playwright's Chromium,
-// drive the real popup against the local HLS fixture. Dev-only.
+// End-to-end tests: load the unpacked extension in a Chromium-based browser
+// (Playwright's Chromium by default), drive the real popup against the local
+// HLS fixture. Dev-only.
 //
 //   npm run e2e
 //
-//   E2E_ONLY=25 npm run e2e    (only case 25; "25,7" for several)
+//   E2E_ONLY=25 npm run e2e        (only case 25; "25,7" for several)
+//   E2E_BROWSER=edge npm run e2e   (Edge; also "opera" or a browser path: see browser.cjs)
+//   E2E_EXT=dist/edge npm run e2e  (load a built folder instead of the source)
 //
 // Needs: `npm i` (playwright-core), a Playwright Chromium build
-// (npx playwright-core install chromium), and ffmpeg + ffprobe on PATH.
+// (npx playwright-core install chromium) or the browser named, and ffmpeg +
+// ffprobe on PATH.
 // Skips (exit 0) with a message when any of those is missing.
 
 const fs = require('fs');
@@ -14,24 +18,11 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const fixture = require('./fixture.cjs');
+const { findBrowser } = require('./browser.cjs');
 
-const EXT = path.resolve(__dirname, '..', '..');
+const ROOT = path.resolve(__dirname, '..', '..');
+const EXT = process.env.E2E_EXT ? path.resolve(ROOT, process.env.E2E_EXT) : ROOT;
 const BASE = 'http://127.0.0.1:' + fixture.PORT + '/';
-
-function findChromium() {
-  const root = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.cache'), 'ms-playwright');
-  if (!fs.existsSync(root)) return null;
-  const dirs = fs.readdirSync(root).filter((d) => /^chromium-\d+$/.test(d))
-    .sort((a, b) => parseInt(b.split('-')[1], 10) - parseInt(a.split('-')[1], 10));
-  for (const d of dirs) {
-    for (const rel of ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-linux/chrome', 'chrome-linux64/chrome',
-      'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
-      const p = path.join(root, d, rel);
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  return null;
-}
 
 function skip(why) {
   console.log('SKIP e2e: ' + why);
@@ -62,8 +53,10 @@ function streams(file) {
 (async () => {
   let chromium;
   try { ({ chromium } = require('playwright-core')); } catch { skip('playwright-core not installed (npm i)'); }
-  const exe = findChromium();
-  if (!exe) skip('no Playwright Chromium found (npx playwright-core install chromium)');
+  const browser = findBrowser(process.env.E2E_BROWSER);
+  if (!browser.exe) skip(browser.error);
+  if (!fs.existsSync(path.join(EXT, 'manifest.json'))) skip('no manifest.json in ' + EXT + ' (run npm run build first?)');
+  const exe = browser.exe;
   for (const tool of ['ffmpeg', 'ffprobe']) {
     if (spawnSync(tool, ['-version']).status !== 0) skip(tool + ' not on PATH');
   }
@@ -79,7 +72,14 @@ function streams(file) {
   });
 
   try {
-    const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 });
+    const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 }).catch(() => {
+      throw new Error(browser.name + ' did not load the extension from ' + EXT
+        + ' (branded Chrome 137+ ignores --load-extension: use Chrome for Testing)');
+    });
+    const ua = await sw.evaluate(() => navigator.userAgent);
+    const versions = (ua.match(/(Edg|OPR|Chrome)\/[\d.]+/g) || [ua]).join(' ');
+    console.log('Browser: ' + browser.name + ' (' + versions + '), extension: '
+      + (path.relative(ROOT, EXT).replace(/\\/g, '/') || '.'));
     const extId = new URL(sw.url()).host;
     const files = () => fs.readdirSync(dlDir);
 

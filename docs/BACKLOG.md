@@ -33,6 +33,11 @@ unit suite and the e2e suite green on the browser it adds. Items marked
   (Chrome for Testing by default, or a path to Edge or Opera), instead of only
   Playwright's own Chromium.
 - One short "supported browsers" table in the README.
+- *Done 2026-12-14:* `npm run build` (`scripts/build.mjs`) writes `dist/chrome`,
+  `dist/edge` and `dist/opera` with a store zip each; the three manifests are
+  the same today. The e2e run takes `E2E_BROWSER` (`edge`, `opera` or a path)
+  and `E2E_EXT` (a built folder). The README has the table. Branded Chrome 137+
+  ignores `--load-extension`, so Chrome e2e runs need Chrome for Testing.
 
 **2. Microsoft Edge (Chromium)**
 - Expected to work unchanged: Edge has every API the extension uses, including
@@ -41,6 +46,10 @@ unit suite and the e2e suite green on the browser it adds. Items marked
 - *Check* that ffmpeg.wasm still runs with Edge's "enhanced security" mode on,
   since that mode turns off the JIT for sites.
 - Publish to Edge Add-ons: listing, screenshots, privacy text.
+- *Done 2026-12-14:* Edge 159 loads `dist/edge` and passes the e2e suite
+  (25/25), so no Edge-only code or manifest change is needed. Still open: the
+  enhanced-security check (a manual one, in the user's own Edge), and the store
+  listing.
 
 **3. Opera (Chromium)**
 - Expected to work as Chromium, but *check* that Opera exposes
@@ -48,6 +57,9 @@ unit suite and the e2e suite green on the browser it adds. Items marked
   have `offscreen`, it needs the same fallback as Firefox (below).
 - Run the e2e suite against an Opera binary; also try Opera GX.
 - Publish to Opera add-ons (manual review).
+- *Open 2026-12-14:* Opera isn't installed on the dev machine, so nothing above
+  has been checked yet. Once it is: `E2E_BROWSER=opera E2E_EXT=dist/opera npm
+  run e2e`.
 
 **4. Firefox (the large one)**
 - Background: Firefox MV3 runs an event page (`background.scripts`), not a

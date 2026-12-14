@@ -10,6 +10,15 @@
 
 If any of these is missing, the run prints `SKIP e2e: …` and exits 0.
 
+## Choosing the browser and the folder
+
+- `E2E_BROWSER=edge` drives Microsoft Edge, `E2E_BROWSER=opera` drives Opera (then Opera GX), each from its usual install folder. Any other value is a path to a Chromium-based browser binary. Unset, the run uses Playwright's Chromium. `browser.cjs` holds the list of install folders.
+- Branded Google Chrome 137 and later ignores `--load-extension`, so to test in Chrome, pass the path to a Chrome for Testing build.
+- `E2E_EXT=dist/edge` loads a folder made by `npm run build` instead of the source folder, to check the package the store gets.
+- `E2E_ONLY=25` runs only case 25 (`"25,7"` for several).
+
+The run prints the browser and folder it used on its first line.
+
 ## What it does
 
 - `fixture.cjs` generates the test media once with ffmpeg into `%TEMP%/vdl-e2e-fixture-v3` and serves it on `127.0.0.1:8765`:

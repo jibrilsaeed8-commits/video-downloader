@@ -25,6 +25,17 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 
 ## Install
 
+### Supported browsers
+
+| Browser | Status |
+|---|---|
+| Google Chrome 111+ | Supported; tested (unit and end-to-end suites) |
+| Microsoft Edge | Supported; the end-to-end suite passes on Edge 159 with the built `dist/edge` folder |
+| Opera, Opera GX | Expected to work (Chromium); not tested yet |
+| Firefox | Not yet: it has no `offscreen` API, so it needs its own background (planned in `docs/BACKLOG.md`) |
+
+Tested on Windows only so far; Linux is planned.
+
 ### Prerequisites
 
 - Google Chrome (or any Chromium-based browser) with **Developer mode** enabled at `chrome://extensions`
@@ -147,6 +158,8 @@ The extension has four parts. The **service worker** (`background/`) captures me
 
 No build step is required. Edit any `.js` file and reload the extension at `chrome://extensions` (click the ↺ reload icon next to the extension).
 
+To make the store packages, run `npm run build` (or `npm run build -- edge` for one browser). It writes `dist/<browser>/`, which loads unpacked, and `dist/video-downloader-<browser>-<version>.zip` for the store, from the same source. Only the extension's own folders, `manifest.json` and `LICENSE` go in; tests, docs and `node_modules` stay out. The ffmpeg.wasm files must be in `vendor/ffmpeg/` first.
+
 **Manual smoke test checklist:**
 
 - [ ] Open a page with a direct `.mp4` link; verify badge increments and Download works.
@@ -163,6 +176,12 @@ No build step is required. Edit any `.js` file and reload the extension at `chro
 npm test        # unit tests (node --test), no install needed
 npm i           # once: dev-only playwright-core for the end-to-end tests
 npm run e2e     # loads the extension in Playwright's Chromium against a local HLS fixture
+```
+
+To run the end-to-end tests in another browser, set `E2E_BROWSER` (`edge`, `opera`, or a path to the browser), and set `E2E_EXT=dist/edge` to test a built folder:
+
+```powershell
+$env:E2E_BROWSER = 'edge'; $env:E2E_EXT = 'dist/edge'; npm run e2e
 ```
 
 `npm run e2e` needs a Playwright Chromium build (`npx playwright-core install chromium`) and `ffmpeg`/`ffprobe` on PATH; it skips with a message if any is missing. See `test/e2e/README.md`.
