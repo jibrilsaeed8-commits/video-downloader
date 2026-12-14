@@ -1,0 +1,8 @@
+# Same line endings on every system: LF in the repository and in checkouts,
+# so Linux and Windows clones match (git on Windows would otherwise write CRLF).
+* text=auto eol=lf
+*.png binary
+*.wasm binary
+*.mov binary
+*.mp4 binary
+*.zip binary

@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "e2e": "node test/e2e/run.cjs",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "test:linux": "node test/linux/run-docker.cjs"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0"

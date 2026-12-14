@@ -122,6 +122,30 @@ unit suite and the e2e suite green on the browser it adds. Items marked
   Windows gives the same line endings (git warns about CRLF on Windows today).
 - Optional: a CI job (GitHub Actions on `ubuntu-latest`) that runs both suites,
   once the repository has a remote.
+- *In progress 2026-12-14, on branch `linux` (not merged):*
+  - Done: `.gitattributes` (`* text=auto eol=lf`; the repository already held
+    LF, so no file changed). `test/linux/` holds a Dockerfile (Playwright's
+    Ubuntu 24.04 image `mcr.microsoft.com/playwright:v1.66.0-noble`, plus
+    ffmpeg and Firefox from Mozilla's apt repository) and `run.sh` (unit
+    suite, then e2e in Chromium and in Firefox). `npm run test:linux` builds
+    the image and runs it with the repository mounted at `/ext`.
+  - Not run yet: Docker Desktop on the dev PC won't start. Its backend exits
+    with `remove ...\AppData\Local\Docker\run\dockerInference: The file
+    cannot be accessed by the system`, also for a socket file it had just
+    made, so Windows' Unix-socket support itself is stuck (Error 1920 on
+    every delete, also with fsutil). Two folders were renamed while trying:
+    `%LOCALAPPDATA%\Docker\run-stale` and
+    `%LOCALAPPDATA%\docker-secrets-engine-stale`. Docker's data disk
+    (`docker_data.vhdx`) is still there.
+  - Next: restart Windows; delete the broken `Docker\run\dockerInference`
+    file and both `-stale` folders; start Docker Desktop; run
+    `npm run test:linux` (first run downloads the image, about 1-2 GB, plus
+    ffmpeg and Firefox). If Docker still fails after a restart, use a plain
+    WSL Ubuntu instead (`wsl --install -d Ubuntu-24.04`, about 400 MB; it asks
+    for a Linux user name and password) and run `test/linux/run.sh` there
+    after installing Node, ffmpeg, Firefox and Playwright's Chromium.
+  - Still manual, on a real Linux desktop: Snap/Flatpak download folders and
+    desktop notifications (both above).
 
 ## Code review and refactoring (2026-12-13)
 
