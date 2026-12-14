@@ -85,3 +85,55 @@ export function playableHead(head, mdatAt, mdatHeader, moov) {
   else dv.setUint32(mdatAt, size);
   return out;
 }
+
+/** The body of each whole child box of `bytes`, by type (first one wins). */
+function children(bytes) {
+  const out = {};
+  const list = [];
+  for (const b of topBoxes(bytes)) {
+    if (b.at + b.size > bytes.length) break;
+    const body = bytes.subarray(b.at + b.header, b.at + b.size);
+    list.push({ type: b.type, body });
+    if (!(b.type in out)) out[b.type] = body;
+  }
+  return { first: out, all: list };
+}
+
+/**
+ * Duration and video size from the index of an MP4/MOV file, for the card
+ * when the page's own player can't open the file (ProRes in Firefox, say).
+ * @param {Uint8Array} bytes  the start of the file with a whole `moov` box in
+ *        it (the head, or the head playableHead() made)
+ * @returns {{duration: number|null, width: number|null, height: number|null}|null}
+ *          duration in seconds; null when there is no whole index
+ */
+export function movieInfo(bytes) {
+  const top = topBoxes(bytes).find((b) => b.type === 'moov');
+  if (!top || top.at + top.size > bytes.length) return null;
+  const moov = children(bytes.subarray(top.at + top.header, top.at + top.size));
+  const mvhd = moov.first.mvhd;
+  let duration = null;
+  if (mvhd && mvhd.length >= 32) {
+    const dv = new DataView(mvhd.buffer, mvhd.byteOffset, mvhd.byteLength);
+    const v1 = mvhd[0] === 1;
+    const scale = dv.getUint32(v1 ? 20 : 12);
+    const units = v1 ? dv.getBigUint64(24) : BigInt(dv.getUint32(16));
+    const unknown = v1 ? units === 0xffffffffffffffffn : units === 0xffffffffn;
+    if (scale > 0 && !unknown) duration = Number(units) / scale;
+  }
+  let width = null;
+  let height = null;
+  for (const t of moov.all.filter((c) => c.type === 'trak')) {
+    const trak = children(t.body).first;
+    const hdlr = trak.mdia && children(trak.mdia).first.hdlr;
+    if (!hdlr || hdlr.length < 12 || String.fromCharCode(...hdlr.subarray(8, 12)) !== 'vide') continue;
+    const tkhd = trak.tkhd;
+    const at = tkhd && (tkhd[0] === 1 ? 88 : 76); // width, then height (16.16)
+    if (!tkhd || tkhd.length < at + 8) continue;
+    const dv = new DataView(tkhd.buffer, tkhd.byteOffset, tkhd.byteLength);
+    const w = Math.round(dv.getUint32(at) / 65536);
+    const h = Math.round(dv.getUint32(at + 4) / 65536);
+    if (w > 0 && h > 0) { width = w; height = h; break; }
+  }
+  return { duration, width, height };
+}

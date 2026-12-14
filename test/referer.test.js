@@ -90,3 +90,15 @@ test('ensure: a host a running download uses keeps its Referer until the downloa
   await refs.ensure('https://cdn.example.net/b.m3u8', 'https://site-b.example/v');
   assert.equal(dnr.rules()[0].action.requestHeaders[0].value, 'https://site-b.example/');
 });
+
+test('refererRule: the initiator is the extension\'s own URL host (Firefox: the moz-extension UUID, not the add-on id)', () => {
+  const saved = globalThis.chrome;
+  globalThis.chrome = {
+    runtime: { id: 'video-downloader@extension', getURL: (p) => 'moz-extension://1111-2222/' + p },
+  };
+  try {
+    assert.deepEqual(refererRule(3, 'cdn.example.net', 'https://a.example/').condition.initiatorDomains, ['1111-2222']);
+  } finally {
+    globalThis.chrome = saved;
+  }
+});

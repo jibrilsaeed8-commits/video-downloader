@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { topBoxes, indexAfterMedia, moovIn, playableHead } from '../offscreen/mov-head.js';
+import { topBoxes, indexAfterMedia, moovIn, playableHead, movieInfo } from '../offscreen/mov-head.js';
 
 /** One box: 4-byte size, 4-byte type, body. `large` writes a 64-bit size. */
 function box(type, body, large = false) {
@@ -79,4 +79,64 @@ test('playableHead patches a 64-bit media box size', () => {
   const file = join(ftyp, box('mdat', filled(100, 9), true), moov);
   const out = playableHead(file.subarray(0, 70), 20, 16, moov);
   assert.deepEqual(topBoxes(out).map((b) => [b.type, b.size]), [['ftyp', 20], ['mdat', 50], ['moov', 48]]);
+});
+
+// --- movieInfo: duration and video size from the index (moov) ---
+
+/** mvhd: version 0 (32-bit times) or 1 (64-bit). */
+function mvhd(timescale, duration, version = 0) {
+  const body = new Uint8Array(version ? 108 : 96);
+  const dv = new DataView(body.buffer);
+  dv.setUint8(0, version);
+  if (version) { dv.setUint32(20, timescale); dv.setBigUint64(24, BigInt(duration)); }
+  else { dv.setUint32(12, timescale); dv.setUint32(16, duration); }
+  return box('mvhd', body);
+}
+/** tkhd with width and height as 16.16 fixed point. */
+function tkhd(width, height, version = 0) {
+  const body = new Uint8Array(version ? 96 : 84);
+  const dv = new DataView(body.buffer);
+  dv.setUint8(0, version);
+  const at = version ? 88 : 76;
+  dv.setUint32(at, width * 65536);
+  dv.setUint32(at + 4, height * 65536);
+  return box('tkhd', body);
+}
+function hdlr(kind) {
+  const body = new Uint8Array(24);
+  body.set(new TextEncoder().encode(kind), 8);
+  return box('hdlr', body);
+}
+const trak = (kind, w, h, version = 0) => box('trak', join(tkhd(w, h, version), box('mdia', hdlr(kind))));
+
+test('movieInfo reads the duration and the video track size', () => {
+  const index = box('moov', join(mvhd(600, 15000), trak('soun', 0, 0), trak('vide', 320, 180)));
+  assert.deepEqual(movieInfo(join(ftyp, index, box('mdat', filled(20, 9)))), { duration: 25, width: 320, height: 180 });
+});
+
+test('movieInfo reads version 1 (64-bit) headers', () => {
+  const index = box('moov', join(mvhd(90000, 3600000, 1), trak('vide', 1920, 1080, 1)));
+  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: 40, width: 1920, height: 1080 });
+});
+
+test('movieInfo finds the index after the media too', () => {
+  const index = box('moov', join(mvhd(1000, 7500), trak('vide', 1280, 720)));
+  assert.deepEqual(movieInfo(join(ftyp, box('mdat', filled(30, 9)), index)), { duration: 7.5, width: 1280, height: 720 });
+});
+
+test('movieInfo with no video track still gives the duration', () => {
+  const index = box('moov', join(mvhd(600, 1200), trak('soun', 0, 0)));
+  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: 2, width: null, height: null });
+});
+
+test('movieInfo is null without a whole index', () => {
+  assert.equal(movieInfo(join(ftyp, box('mdat', filled(30, 9)))), null);
+  const index = box('moov', join(mvhd(600, 1200), trak('vide', 640, 360)));
+  assert.equal(movieInfo(join(ftyp, index).subarray(0, 60)), null);
+  assert.equal(movieInfo(new TextEncoder().encode('<!doctype html><html>')), null);
+});
+
+test('movieInfo leaves an unknown duration (all ones) out', () => {
+  const index = box('moov', join(mvhd(600, 0xffffffff), trak('vide', 640, 360)));
+  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: null, width: 640, height: 360 });
 });

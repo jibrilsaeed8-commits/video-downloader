@@ -13,8 +13,11 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-/** Browsers this script builds for. Firefox joins once it has its own background. */
-export const TARGETS = ['chrome', 'edge', 'opera'];
+/** Browsers this script builds for. */
+export const TARGETS = ['chrome', 'edge', 'opera', 'firefox'];
+
+/** The Firefox add-on id (gecko id). The e2e harness uses it too. */
+export const GECKO_ID = 'video-downloader@extension';
 
 /** Top-level folders and files that make up the extension; everything else is dev-only. */
 const SHIP_DIRS = ['background', 'content', 'offscreen', 'popup', 'icons', 'vendor'];
@@ -23,10 +26,23 @@ const SHIP_FILES = ['manifest.json', 'LICENSE'];
 /**
  * The manifest for one browser, as a new object. Chrome, Edge and Opera are all
  * Chromium and read the same keys, so they get the source manifest unchanged.
+ * Firefox runs the same background module in its own event page,
+ * background/background.html (it has no extension service workers), has no offscreen API (background/offscreen-host.js
+ * uses an iframe there instead), and needs its gecko settings: the add-on id,
+ * Firefox 128 for MAIN-world content scripts, and the data-collection statement
+ * addons.mozilla.org asks for.
  */
 export function manifestFor(base, target) {
   if (!TARGETS.includes(target)) throw new Error('unknown browser: ' + target);
-  return structuredClone(base);
+  const m = structuredClone(base);
+  if (target !== 'firefox') return m;
+  m.background = { page: 'background/background.html' };
+  if (m.permissions) m.permissions = m.permissions.filter((p) => p !== 'offscreen');
+  delete m.minimum_chrome_version;
+  m.browser_specific_settings = {
+    gecko: { id: GECKO_ID, strict_min_version: '128.0', data_collection_permissions: { required: ['none'] } },
+  };
+  return m;
 }
 
 /** The paths (relative, with "/") that ship, sorted, from a list of all paths. */
@@ -88,6 +104,11 @@ export function zip(entries) {
   return Buffer.concat([...locals, dir, end]);
 }
 
+/** The files of the extension under root that ship, as sorted "/" paths. */
+export function shipFiles(root) {
+  return shipList(listFiles(root));
+}
+
 /** Every file under root whose top-level folder or name may ship, as "/" paths. */
 function listFiles(root) {
   const out = [];
@@ -103,7 +124,7 @@ function listFiles(root) {
 
 function build(root, targets) {
   const base = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
-  const files = shipList(listFiles(root));
+  const files = shipFiles(root);
   if (!files.some((f) => f.endsWith('ffmpeg-core.wasm'))) {
     throw new Error('vendor/ffmpeg/ffmpeg-core.wasm is missing: see vendor/ffmpeg/README.md');
   }

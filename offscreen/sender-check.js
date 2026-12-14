@@ -8,9 +8,11 @@
 
 /**
  * @param {chrome.runtime.MessageSender|null} sender
- * @param {string} swUrl  the service worker's URL
+ * @param {string|string[]} swUrl  the service worker's URL; or a list of the
+ *        background's URLs (Firefox runs it in background/background.html)
  * @param {string} extensionId
  */
 export function isFromServiceWorker(sender, swUrl, extensionId) {
-  return !!sender && !sender.tab && sender.id === extensionId && sender.url === swUrl;
+  const urls = Array.isArray(swUrl) ? swUrl : [swUrl];
+  return !!sender && !sender.tab && sender.id === extensionId && urls.includes(sender.url);
 }

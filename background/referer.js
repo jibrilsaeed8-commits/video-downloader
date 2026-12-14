@@ -35,8 +35,21 @@ function hostOf(url) {
   }
 }
 
-/** The DNR rule for one media host. `extensionId` is chrome.runtime.id. */
-export function refererRule(id, host, referer, extensionId = globalThis.chrome && chrome.runtime && chrome.runtime.id) {
+/**
+ * The host of the extension's own URLs: the id in Chrome, the per-install UUID
+ * in Firefox (where runtime.id is the add-on id, which never shows up as a
+ * request's initiator). Null outside an extension.
+ */
+export function extensionHost() {
+  try {
+    return new URL(chrome.runtime.getURL('')).hostname || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The DNR rule for one media host. `extensionId` is the host from extensionHost(). */
+export function refererRule(id, host, referer, extensionId = extensionHost()) {
   return {
     id,
     priority: 1,

@@ -18,8 +18,8 @@ Next: other browsers, then Linux (below).
 
 ### Other browsers, then Linux (planned 2026-12-13)
 
-Today the extension targets Chrome only (`minimum_chrome_version` 111) and has
-been tested only on Windows. Order: shared groundwork, then Edge and Opera
+When planned, the extension targeted Chrome only (`minimum_chrome_version` 111)
+and had been tested only on Windows. Order: shared groundwork, then Edge and Opera
 (Chromium, small), then Firefox (large), then Linux. Each step ends with the
 unit suite and the e2e suite green on the browser it adds. Items marked
 *check* are believed true but must be confirmed before the design is written.
@@ -57,9 +57,9 @@ unit suite and the e2e suite green on the browser it adds. Items marked
   have `offscreen`, it needs the same fallback as Firefox (below).
 - Run the e2e suite against an Opera binary; also try Opera GX.
 - Publish to Opera add-ons (manual review).
-- *Open 2026-12-14:* Opera isn't installed on the dev machine, so nothing above
-  has been checked yet. Once it is: `E2E_BROWSER=opera E2E_EXT=dist/opera npm
-  run e2e`.
+- *Dropped 2026-12-14:* the owner won't install or test Opera. The build still
+  writes `dist/opera` and the e2e run still accepts `E2E_BROWSER=opera`, but
+  Opera is listed as not tested.
 
 **4. Firefox (the large one)**
 - Background: Firefox MV3 runs an event page (`background.scripts`), not a
@@ -88,6 +88,23 @@ unit suite and the e2e suite green on the browser it adds. Items marked
 - Store: AMO signing and review. Its review asks for the source of bundled
   libraries (ffmpeg.wasm), and its policy on site downloaders must be read
   before submitting.
+- *Done 2026-12-14:* `npm run build` writes `dist/firefox`. Its manifest runs
+  the background module in `background/background.html` (an event page),
+  drops `offscreen` and `minimum_chrome_version`, and adds the gecko id
+  `video-downloader@extension`, `strict_min_version` 128.0 and
+  `data_collection_permissions: none`. `background/offscreen-host.js` uses
+  `chrome.offscreen` where it exists and a hidden iframe in the event page
+  where it doesn't; the offscreen page's sender check accepts the event page.
+  Checks answered: `chrome.*` with promises works as is; a job keeps the event
+  page alive (the whole suite passes with the idle timeout cut to 5 s); the
+  DNR Referer rules work once `initiatorDomains` holds the moz-extension UUID
+  (the URL host) rather than `runtime.id`. Firefox's own player can't open
+  ProRes, so the card's duration and size now come from the file's index
+  (`movieInfo` in `offscreen/mov-head.js`), which also fixes the ProRes
+  quality label in Chrome. Tests: `test/e2e/bidi.cjs` drives Firefox over
+  WebDriver BiDi and runs all 25 cases, 25/25 on Firefox 162.
+- *Open:* AMO listing and review, and a check on a Firefox older than 138
+  (the e2e driver needs 138; the add-on asks for 128).
 
 **5. Linux**
 - The extension has no Windows-only code: download paths use `/`, filenames are

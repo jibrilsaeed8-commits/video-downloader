@@ -51,10 +51,12 @@ function streams(file) {
 }
 
 (async () => {
-  let chromium;
-  try { ({ chromium } = require('playwright-core')); } catch { skip('playwright-core not installed (npm i)'); }
   const browser = findBrowser(process.env.E2E_BROWSER);
   if (!browser.exe) skip(browser.error);
+  let chromium;
+  if (browser.engine === 'chromium') {
+    try { ({ chromium } = require('playwright-core')); } catch { skip('playwright-core not installed (npm i)'); }
+  }
   if (!fs.existsSync(path.join(EXT, 'manifest.json'))) skip('no manifest.json in ' + EXT + ' (run npm run build first?)');
   const exe = browser.exe;
   for (const tool of ['ffmpeg', 'ffprobe']) {
@@ -66,35 +68,46 @@ function streams(file) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vdl-e2e-'));
   const dlDir = path.join(tmp, 'downloads');
   fs.mkdirSync(dlDir);
-  const ctx = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
-    executablePath: exe, headless: true, acceptDownloads: true, downloadsPath: dlDir,
-    args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT],
-  });
+  // Firefox: bidi.cjs drives it over WebDriver BiDi with the same calls as
+  // Playwright's, and `sw` runs code in an extension page instead of the
+  // service worker. E2E_FF_IDLE_MS shortens its event-page idle timeout.
+  const ctx = browser.engine === 'gecko'
+    ? await require('./bidi.cjs').launchFirefox({
+      exe, ext: EXT, root: ROOT, tmp, downloadsPath: dlDir, idleTimeoutMs: Number(process.env.E2E_FF_IDLE_MS) || 0,
+    })
+    : await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
+      executablePath: exe, headless: true, acceptDownloads: true, downloadsPath: dlDir,
+      args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT],
+    });
 
   try {
-    const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 }).catch(() => {
-      throw new Error(browser.name + ' did not load the extension from ' + EXT
-        + ' (branded Chrome 137+ ignores --load-extension: use Chrome for Testing)');
-    });
+    const sw = browser.engine === 'gecko' ? ctx.background
+      : ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 }).catch(() => {
+        throw new Error(browser.name + ' did not load the extension from ' + EXT
+          + ' (branded Chrome 137+ ignores --load-extension: use Chrome for Testing)');
+      });
+    const extBase = browser.engine === 'gecko' ? ctx.extensionBase : `chrome-extension://${new URL(sw.url()).host}/`;
     const ua = await sw.evaluate(() => navigator.userAgent);
-    const versions = (ua.match(/(Edg|OPR|Chrome)\/[\d.]+/g) || [ua]).join(' ');
+    const versions = (ua.match(/(Edg|OPR|Chrome|Firefox)\/[\d.]+/g) || [ua]).join(' ');
     console.log('Browser: ' + browser.name + ' (' + versions + '), extension: '
-      + (path.relative(ROOT, EXT).replace(/\\/g, '/') || '.'));
-    const extId = new URL(sw.url()).host;
-    const files = () => fs.readdirSync(dlDir);
+      + (path.relative(ROOT, EXT).replace(/\\/g, '/') || '.')
+      + (process.env.E2E_FF_IDLE_MS ? ', event-page idle timeout ' + process.env.E2E_FF_IDLE_MS + ' ms' : ''));
+    // Firefox writes a download to "name.part" first.
+    const files = () => fs.readdirSync(dlDir).filter((f) => !f.endsWith('.part'));
 
     async function openPage(name) {
       const page = await ctx.newPage();
       await page.goto(BASE + name);
       await page.waitForFunction(() => document.title.endsWith('loaded'));
-      const tabId = await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, BASE + name);
+      // By exact address: Firefox's match patterns can't hold the fixture's port.
+      const tabId = await sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u).id, BASE + name);
       return { page, tabId };
     }
     async function openPopup(tabId) {
       const popup = await ctx.newPage();
       await popup.setViewportSize({ width: 380, height: 600 });
       popup.on('pageerror', (e) => console.log('     [popup error] ' + e.message));
-      await popup.goto(`chrome-extension://${extId}/popup/popup.html?tab=${tabId}`);
+      await popup.goto(`${extBase}popup/popup.html?tab=${tabId}`);
       return popup;
     }
     /** Wait for the master card's Download button (pressing "Again" if it shows ✓ Downloaded). */
@@ -341,6 +354,9 @@ function streams(file) {
       }
       const sel = await popup.$eval(card('clipend') + ' .select', (b) => b.innerText);
       expect(/720p/.test(sel), 'the H.264 MOV should show 720p, got "' + sel + '"');
+      // ProRes: browsers can't play it, so its size (and in Firefox its 0:25) come from the file's index.
+      const pro = await popup.$eval(card('prores') + ' .select', (b) => b.innerText);
+      expect(/180p/.test(pro), 'the ProRes MOV should show 180p, got "' + pro + '"');
       await popup.close();
       await mov.page.close();
     });

@@ -10,15 +10,36 @@ const BASE = {
   name: 'Video Downloader',
   version: '0.2.0',
   minimum_chrome_version: '111',
+  permissions: ['webRequest', 'downloads', 'offscreen', 'notifications'],
   background: { service_worker: 'background/service_worker.js', type: 'module' },
 };
 
-test('the Chromium targets are chrome, edge and opera', () => {
-  assert.deepEqual(TARGETS, ['chrome', 'edge', 'opera']);
+test('the targets are chrome, edge, opera and firefox', () => {
+  assert.deepEqual(TARGETS, ['chrome', 'edge', 'opera', 'firefox']);
 });
 
 test('the Chromium targets keep the manifest as it is', () => {
-  for (const t of TARGETS) assert.deepEqual(manifestFor(BASE, t), BASE);
+  for (const t of ['chrome', 'edge', 'opera']) assert.deepEqual(manifestFor(BASE, t), BASE);
+});
+
+test('firefox: the service worker runs in an event page of its own (background/background.html)', () => {
+  assert.deepEqual(manifestFor(BASE, 'firefox').background, { page: 'background/background.html' });
+});
+
+test('firefox: drops the Chrome-only offscreen permission and minimum_chrome_version', () => {
+  const m = manifestFor(BASE, 'firefox');
+  assert.deepEqual(m.permissions, ['webRequest', 'downloads', 'notifications']);
+  assert.equal('minimum_chrome_version' in m, false);
+});
+
+test('firefox: gecko settings carry the add-on id, Firefox 128+ and no data collection', () => {
+  assert.deepEqual(manifestFor(BASE, 'firefox').browser_specific_settings, {
+    gecko: {
+      id: 'video-downloader@extension',
+      strict_min_version: '128.0',
+      data_collection_permissions: { required: ['none'] },
+    },
+  });
 });
 
 test('manifestFor returns a copy, not the source object', () => {

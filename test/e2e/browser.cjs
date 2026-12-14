@@ -2,7 +2,10 @@
 //   (unset) or "chromium"  the newest Playwright Chromium build (the default)
 //   "edge"                 Microsoft Edge, from its usual install folders
 //   "opera"                Opera, then Opera GX, from their usual install folders
-//   anything else          a path to a Chromium-based browser binary
+//   "firefox"              Firefox, from its usual install folders (driven over
+//                          WebDriver BiDi by bidi.cjs, not by Playwright)
+//   anything else          a path to a browser binary (Firefox when its name
+//                          says so, else Chromium-based)
 // Branded Google Chrome 137 and later ignores --load-extension, so for Chrome
 // pass the path to a Chrome for Testing build instead.
 
@@ -19,6 +22,11 @@ function installPaths(name, platform, env) {
       win32: [`${pf86}/Microsoft/Edge/Application/msedge.exe`, `${pf}/Microsoft/Edge/Application/msedge.exe`],
       linux: ['/opt/microsoft/msedge/msedge', '/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable'],
       darwin: ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
+    },
+    firefox: {
+      win32: [`${pf}/Mozilla Firefox/firefox.exe`, `${pf86}/Mozilla Firefox/firefox.exe`],
+      linux: ['/usr/bin/firefox', '/usr/lib/firefox/firefox', '/snap/bin/firefox'],
+      darwin: ['/Applications/Firefox.app/Contents/MacOS/firefox'],
     },
     opera: {
       win32: [`${local}/Programs/Opera/opera.exe`, `${local}/Programs/Opera GX/opera.exe`],
@@ -53,7 +61,8 @@ function findPlaywrightChromium(platform, env, home, exists, readdir) {
 }
 
 /**
- * The browser to drive: { exe, name } when found, else { exe: null, error }.
+ * The browser to drive: { exe, name, engine } when found ("chromium" or
+ * "gecko"), else { exe: null, error }.
  * opts (for tests): platform, env, home, exists(path), readdir(path).
  */
 function findBrowser(choice, opts = {}) {
@@ -67,15 +76,16 @@ function findBrowser(choice, opts = {}) {
 
   if (!want || key === 'chromium') {
     const exe = findPlaywrightChromium(platform, env, home, exists, readdir);
-    return exe ? { exe, name: 'chromium' }
+    return exe ? { exe, name: 'chromium', engine: 'chromium' }
       : { exe: null, error: 'no Playwright Chromium found (npx playwright-core install chromium)' };
   }
-  if (key === 'edge' || key === 'opera') {
+  if (key === 'edge' || key === 'opera' || key === 'firefox') {
     const exe = installPaths(key, platform, env).find((p) => exists(p));
-    return exe ? { exe, name: key } : { exe: null, error: `${key} not found in its usual install folders; set E2E_BROWSER to its path` };
+    return exe ? { exe, name: key, engine: key === 'firefox' ? 'gecko' : 'chromium' } : { exe: null, error: `${key} not found in its usual install folders; set E2E_BROWSER to its path` };
   }
   if (!exists(want)) return { exe: null, error: 'no browser at ' + want };
-  return { exe: want, name: want.split(/[\\/]/).pop() };
+  const name = want.split(/[\\/]/).pop();
+  return { exe: want, name, engine: /firefox/i.test(name) ? 'gecko' : 'chromium' };
 }
 
 module.exports = { findBrowser };

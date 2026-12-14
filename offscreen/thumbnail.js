@@ -15,7 +15,7 @@
 import { fetchMediaPlaylist, downloadSegments } from './hls-downloader.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { mpdSegments } from './mpd-parser.js';
-import { indexAfterMedia, moovIn, playableHead } from './mov-head.js';
+import { indexAfterMedia, moovIn, playableHead, movieInfo } from './mov-head.js';
 
 /** Frame width in px; the card shows it at 88px (×2 for sharp screens). */
 const WIDTH = 240;
@@ -194,10 +194,13 @@ export async function grabFrame(target, ffmpegFree) {
   try {
     if (target.kind === 'file') {
       const head = await fileHead(target.url, ctrl.signal);
+      // The index also gives the duration and size, for a file the page's own
+      // player couldn't open (ProRes in Firefox). The decoded frame's size wins.
+      const info = movieInfo(head) || { duration: null, width: null, height: null };
       const frame = await frameFromBytes([head], ctrl.signal);
-      if (frame) return frame;
+      if (frame) return { ...info, ...frame };
       if (!ffmpegFree()) return { dataUrl: null, busy: true };
-      return { dataUrl: await frameWithFfmpeg([head]) };
+      return { ...info, dataUrl: await frameWithFfmpeg([head]) };
     }
     const { parts, fmp4 } = target.kind === 'dash'
       ? { parts: await dashParts(target.url, target.key, ctrl.signal), fmp4: true }

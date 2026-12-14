@@ -41,7 +41,8 @@ const activeDownloads = new Map();
 /** @type {Map<string, {ctrl: AbortController, rec: {stop(): void}}>} live recordings */
 const recordings = new Map();
 
-const SW_URL = chrome.runtime.getURL('background/service_worker.js');
+// The background: a service worker in Chrome and Edge, an event page in Firefox.
+const SW_URL = [chrome.runtime.getURL('background/service_worker.js'), chrome.runtime.getURL('background/background.html')];
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!isFromServiceWorker(sender, SW_URL, chrome.runtime.id)) return false;

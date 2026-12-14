@@ -32,6 +32,7 @@ import { createHub } from './ui-hub.js';
 import { loadSettings, saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
 import { joinDownloadPath } from './filename-core.js';
 import { createRefererRules } from './referer.js';
+import { createOffscreenHost } from './offscreen-host.js';
 import { checkFile } from './file-check.js';
 
 const BADGE_COLOR = '#2563eb';
@@ -141,8 +142,10 @@ async function grabFrameFor(tabId, target, key) {
   const e = (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
   if (!e) return;
   e.frame = reply.dataUrl;
-  // The decoded size names the quality of a file the page never played.
+  // The decoded size (or the file's index) names the quality of a file the page
+  // never played; the index also gives a duration the page couldn't read.
   if (!e.height && reply.width > 0 && reply.height > 0) { e.width = reply.width; e.height = reply.height; }
+  if (!(e.duration > 0) && reply.duration > 0) e.duration = reply.duration;
   persistCaptures(tabId);
   tabChanged(tabId);
 }
@@ -422,22 +425,16 @@ function captureFromMessage(partial) {
 
 let creatingOffscreen = null;
 let offscreenCloseTimer = null;
+// chrome.offscreen in Chrome and Edge; an iframe in Firefox's event page.
+const offscreenHost = createOffscreenHost({
+  offscreen: chrome.offscreen, document: globalThis.document, getURL: (p) => chrome.runtime.getURL(p),
+});
 
 function ensureOffscreen() {
   if (!creatingOffscreen) {
     creatingOffscreen = (async () => {
-      if (await chrome.offscreen.hasDocument().catch(() => false)) return;
-      try {
-        await chrome.offscreen.createDocument({
-          url: 'offscreen/offscreen.html', reasons: ['BLOBS', 'WORKERS'],
-          justification: 'Run ffmpeg.wasm for HLS muxing',
-        });
-      } catch {
-        await chrome.offscreen.createDocument({
-          url: 'offscreen/offscreen.html', reasons: ['WORKERS'],
-          justification: 'Run ffmpeg.wasm for HLS muxing',
-        });
-      }
+      if (await offscreenHost.has().catch(() => false)) return;
+      await offscreenHost.open();
     })().finally(() => { creatingOffscreen = null; });
   }
   return creatingOffscreen;
@@ -452,7 +449,7 @@ function maybeCloseOffscreen() {
       // Inside the queue's chain: no HLS job can start between check and close.
       await queue.exclusive(async (jobs) => {
         if (jobs.some(usesOffscreen)) return;
-        if (await chrome.offscreen.hasDocument()) await chrome.offscreen.closeDocument();
+        if (await offscreenHost.has()) await offscreenHost.close();
       });
     } catch { /* already gone */ }
   }, OFFSCREEN_GRACE_MS);
@@ -467,7 +464,7 @@ let hlsMissedOnce = new Set();
  */
 async function checkHls() {
   let active = [];
-  if (await chrome.offscreen.hasDocument().catch(() => false)) {
+  if (await offscreenHost.has().catch(() => false)) {
     const reply = await chrome.runtime.sendMessage({ type: 'hls.status' }).catch(() => null);
     if (!reply || !Array.isArray(reply.active)) return; // can't tell: leave jobs alone
     active = reply.active;

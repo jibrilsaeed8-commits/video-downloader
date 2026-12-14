@@ -31,8 +31,8 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 |---|---|
 | Google Chrome 111+ | Supported; tested (unit and end-to-end suites) |
 | Microsoft Edge | Supported; the end-to-end suite passes on Edge 159 with the built `dist/edge` folder |
-| Opera, Opera GX | Expected to work (Chromium); not tested yet |
-| Firefox | Not yet: it has no `offscreen` API, so it needs its own background (planned in `docs/BACKLOG.md`) |
+| Firefox 128+ | Supported from the `dist/firefox` build; the end-to-end suite passes on Firefox 162 |
+| Opera, Opera GX | Not tested, and no plan to test it |
 
 Tested on Windows only so far; Linux is planned.
 
@@ -158,7 +158,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 
 No build step is required. Edit any `.js` file and reload the extension at `chrome://extensions` (click the ↺ reload icon next to the extension).
 
-To make the store packages, run `npm run build` (or `npm run build -- edge` for one browser). It writes `dist/<browser>/`, which loads unpacked, and `dist/video-downloader-<browser>-<version>.zip` for the store, from the same source. Only the extension's own folders, `manifest.json` and `LICENSE` go in; tests, docs and `node_modules` stay out. The ffmpeg.wasm files must be in `vendor/ffmpeg/` first.
+To make the store packages, run `npm run build` (or `npm run build -- edge` for one browser). It writes `dist/<browser>/`, which loads unpacked, and `dist/video-downloader-<browser>-<version>.zip` for the store, from the same source. The source folder loads in Chrome and Edge as it is; Firefox needs `dist/firefox` (load it at `about:debugging` > This Firefox > Load Temporary Add-on, picking its `manifest.json`). Its manifest runs the background in an event page (`background/background.html`), since Firefox has no extension service workers, and `background/offscreen-host.js` puts the offscreen page in a hidden iframe there, since Firefox has no `offscreen` API. Only the extension's own folders, `manifest.json` and `LICENSE` go in; tests, docs and `node_modules` stay out. The ffmpeg.wasm files must be in `vendor/ffmpeg/` first.
 
 **Manual smoke test checklist:**
 
@@ -178,7 +178,7 @@ npm i           # once: dev-only playwright-core for the end-to-end tests
 npm run e2e     # loads the extension in Playwright's Chromium against a local HLS fixture
 ```
 
-To run the end-to-end tests in another browser, set `E2E_BROWSER` (`edge`, `opera`, or a path to the browser), and set `E2E_EXT=dist/edge` to test a built folder:
+To run the end-to-end tests in another browser, set `E2E_BROWSER` (`edge`, `firefox`, or a path to the browser), and set `E2E_EXT=dist/edge` to test a built folder. Firefox runs over WebDriver BiDi (Firefox 138+), with no Playwright download:
 
 ```powershell
 $env:E2E_BROWSER = 'edge'; $env:E2E_EXT = 'dist/edge'; npm run e2e

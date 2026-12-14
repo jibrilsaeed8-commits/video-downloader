@@ -65,3 +65,21 @@ test('anything else is taken as a path to a browser binary', () => {
   assert.match(findBrowser('D:/nope.exe', { platform: 'win32', env: WIN_ENV, exists: only(), readdir: noDirs }).error,
     /no browser at D:\/nope\.exe/);
 });
+
+test('"firefox" on Windows finds firefox.exe and marks the Gecko engine', () => {
+  const exe = 'C:/Program Files/Mozilla Firefox/firefox.exe';
+  const got = findBrowser('firefox', { platform: 'win32', env: WIN_ENV, exists: only(exe), readdir: noDirs });
+  assert.equal(norm(got.exe), exe);
+  assert.equal(got.name, 'firefox');
+  assert.equal(got.engine, 'gecko');
+});
+
+test('Chromium-based browsers are marked as the Chromium engine', () => {
+  const exe = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+  assert.equal(findBrowser('edge', { platform: 'win32', env: WIN_ENV, exists: only(exe), readdir: noDirs }).engine, 'chromium');
+});
+
+test('a path to a Firefox binary is the Gecko engine', () => {
+  const exe = '/opt/firefox-nightly/firefox';
+  assert.equal(findBrowser(exe, { platform: 'linux', env: {}, exists: only(exe), readdir: noDirs }).engine, 'gecko');
+});

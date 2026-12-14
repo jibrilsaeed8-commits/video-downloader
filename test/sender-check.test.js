@@ -14,3 +14,12 @@ test('the offscreen page only takes orders from the service worker', () => {
   assert.equal(isFromServiceWorker({ id: 'zzz', url: SW }, SW, 'abc'), false);
   assert.equal(isFromServiceWorker(null, SW, 'abc'), false);
 });
+
+test('Firefox: the background page counts as the background too', () => {
+  const page = 'moz-extension://u/background/background.html';
+  const allowed = [SW, page];
+  assert.equal(isFromServiceWorker({ id: 'abc', url: page }, allowed, 'abc'), true);
+  assert.equal(isFromServiceWorker({ id: 'abc', url: SW }, allowed, 'abc'), true);
+  assert.equal(isFromServiceWorker({ id: 'abc', url: 'moz-extension://u/popup/popup.html' }, allowed, 'abc'), false);
+  assert.equal(isFromServiceWorker({ id: 'abc', url: page, tab: { id: 1 } }, allowed, 'abc'), false);
+});
