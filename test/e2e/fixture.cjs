@@ -24,6 +24,9 @@
 //   /mov.html       two QuickTime files as most cameras write them: H.264 720p
 //                   with its index after the media data (40 s, over 4 MB), and
 //                   ProRes (25 s), which a browser can't decode. Served with Range.
+//   /vertical.html  one fMP4 playlist with no master, like short-clip sites
+//                   serve: portrait 360x640, 25 s, no sound, every piece a byte
+//                   range of one .m4s file (init at its start). Served with Range.
 //   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
 //   a couple of seconds (time to close the popup / clear the list).
 
@@ -35,7 +38,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v11');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v12');
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -65,6 +68,10 @@ function build() {
     '-t', '40', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '3M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', 'clipend.mov']);
   ff(['-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=44100',
     '-t', '25', '-c:v', 'prores', '-c:a', 'pcm_s16le', 'prores.mov']);
+  // vertical.m3u8: one file holding the init and every piece, as byte ranges.
+  ff(['-f', 'lavfi', '-i', 'testsrc=size=360x640:rate=25', '-t', '25', ...x264,
+    '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4',
+    '-hls_flags', 'single_file', '-hls_segment_filename', 'vertical.m4s', 'vertical.m3u8']);
   for (const [name, res, bw, media] of [['m360', '640x360', 900000, 'v360.m3u8'], ['m720', '1280x720', 2500000, 'v720.m3u8']]) {
     fs.writeFileSync(path.join(DIR, name + '.m3u8'), [
       '#EXTM3U',
@@ -85,6 +92,7 @@ function build() {
 <script>fetch('${playlist}').then(r=>r.text()).finally(()=>{document.title='${title} loaded'});</script>`;
   fs.writeFileSync(path.join(DIR, 'index.html'), page('E2E Master', 'master.m3u8'));
   fs.writeFileSync(path.join(DIR, 'short.html'), page('E2E Short', 'short.m3u8'));
+  fs.writeFileSync(path.join(DIR, 'vertical.html'), page('E2E Vertical', 'vertical.m3u8'));
   fs.writeFileSync(path.join(DIR, 'flaky.html'), page('E2E Flaky', 'flaky.m3u8'));
   fs.writeFileSync(path.join(DIR, 'nonvideo.html'), `<!doctype html><title>E2E NonVideo</title><p>E2E NonVideo</p>
 <video src="watch.mp4" preload="metadata" muted></video>
@@ -188,6 +196,7 @@ const TYPES = {
   '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4',
   '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment', '.m4v': 'video/mp4', '.mp3': 'audio/mpeg',
   '.mov': 'video/quicktime',
+  '.m4s': 'video/iso.segment',
 };
 
 function serve() {
@@ -237,13 +246,13 @@ function serve() {
       return;
     }
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
-    if (file.endsWith('.mov') && range) { // Range answers, like real file servers
+    if ((file.endsWith('.mov') || file.endsWith('.m4s')) && range) { // Range answers, like real file servers
       const size = fs.statSync(file).size;
       const start = Number(range[1]);
       const end = Math.min(range[2] ? Number(range[2]) : size - 1, size - 1);
       if (start >= size) { res.writeHead(416, { 'content-range': 'bytes */' + size }); res.end(); return; }
       res.writeHead(206, {
-        'content-type': TYPES['.mov'], 'content-length': end - start + 1,
+        'content-type': TYPES[path.extname(file)], 'content-length': end - start + 1,
         'content-range': 'bytes ' + start + '-' + end + '/' + size, 'accept-ranges': 'bytes',
       });
       fs.createReadStream(file, { start, end }).pipe(res);

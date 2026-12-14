@@ -735,3 +735,26 @@ test('a live master with a 2 s window is not hidden as junk, and its rows carry 
   assert.equal(sources.length, 1);
   assert.ok(sources[0].options.every((o) => o.sizeBytes == null));
 });
+
+test('one-quality fMP4 playlist: the option takes the size from the probe, and no MP3 without sound', () => {
+  const hd = cap({ url: 'https://api.test/hd.m3u8', kind: 'hls' });
+  const info = { ok: true, kind: 'media', duration: 25, encrypted: false, live: false, segments: 7,
+    width: 1080, height: 1920, hasAudio: false, bytes: 12825845 };
+  const { sources } = buildSources([hd], ctx({ hls: { [hd.url]: info } }));
+  const opts = sources[0].options;
+  assert.equal(opts.filter((o) => o.mp3Kbps).length, 0, 'no MP3 rows for a stream with no audio track');
+  assert.equal(opts.length, 1);
+  assert.deepEqual([opts[0].group, opts[0].width, opts[0].height, opts[0].sizeBytes, opts[0].sizeIsEstimate],
+    ['video', 1080, 1920, 12825845, false]);
+});
+
+test('one-quality playlist with sound, or not probed for tracks: video + audio as before', () => {
+  const a = cap({ url: 'https://api.test/a.m3u8', kind: 'hls' });
+  const withSound = { ok: true, kind: 'media', duration: 60, encrypted: false, live: false, segments: 30, width: 640, height: 360, hasAudio: true };
+  const opt = buildSources([a], ctx({ hls: { [a.url]: withSound } })).sources[0].options.find(notMp3);
+  assert.deepEqual([opt.group, opt.height, opt.sizeBytes], ['av', 360, null]);
+  const ts = { ok: true, kind: 'media', duration: 60, encrypted: false, live: false, segments: 30 };
+  const plain = buildSources([a], ctx({ hls: { [a.url]: ts } })).sources[0].options;
+  assert.equal(plain.find(notMp3).group, 'av');
+  assert.ok(plain.some((o) => o.mp3Kbps), 'unknown tracks keep the MP3 rows');
+});

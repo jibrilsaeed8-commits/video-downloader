@@ -104,8 +104,9 @@ function children(bytes) {
  * when the page's own player can't open the file (ProRes in Firefox, say).
  * @param {Uint8Array} bytes  the start of the file with a whole `moov` box in
  *        it (the head, or the head playableHead() made)
- * @returns {{duration: number|null, width: number|null, height: number|null}|null}
- *          duration in seconds; null when there is no whole index
+ * @returns {{duration: number|null, width: number|null, height: number|null, hasAudio: boolean}|null}
+ *          duration in seconds; hasAudio: a sound track is listed; null when
+ *          there is no whole index
  */
 export function movieInfo(bytes) {
   const top = topBoxes(bytes).find((b) => b.type === 'moov');
@@ -123,17 +124,20 @@ export function movieInfo(bytes) {
   }
   let width = null;
   let height = null;
+  let hasAudio = false;
   for (const t of moov.all.filter((c) => c.type === 'trak')) {
     const trak = children(t.body).first;
     const hdlr = trak.mdia && children(trak.mdia).first.hdlr;
-    if (!hdlr || hdlr.length < 12 || String.fromCharCode(...hdlr.subarray(8, 12)) !== 'vide') continue;
+    const kind = hdlr && hdlr.length >= 12 ? String.fromCharCode(...hdlr.subarray(8, 12)) : '';
+    if (kind === 'soun') hasAudio = true;
+    if (kind !== 'vide' || width) continue;
     const tkhd = trak.tkhd;
     const at = tkhd && (tkhd[0] === 1 ? 88 : 76); // width, then height (16.16)
     if (!tkhd || tkhd.length < at + 8) continue;
     const dv = new DataView(tkhd.buffer, tkhd.byteOffset, tkhd.byteLength);
     const w = Math.round(dv.getUint32(at) / 65536);
     const h = Math.round(dv.getUint32(at + 4) / 65536);
-    if (w > 0 && h > 0) { width = w; height = h; break; }
+    if (w > 0 && h > 0) { width = w; height = h; }
   }
-  return { duration, width, height };
+  return { duration, width, height, hasAudio };
 }

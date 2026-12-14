@@ -360,6 +360,26 @@ function streams(file) {
       await popup.close();
       await mov.page.close();
     });
+    await check('26. one fMP4 playlist with no master: its quality shows, no MP3 rows without sound, and it downloads', async () => {
+      const v = await openPage('vertical.html');
+      const popup = await openPopup(v.tabId);
+      await readyToDownload(popup);
+      const sel = await popup.$eval('.card .select', (b) => b.innerText);
+      expect(/640p/.test(sel), 'the portrait 360x640 stream should show 640p, got "' + sel + '"');
+      await popup.click('.card .select');
+      await popup.waitForSelector('.pop[role=listbox] .item', { timeout: 5000 });
+      const rows = await popup.$$eval('.pop[role=listbox] .item', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
+      expect(rows.length === 1 && !rows.some((r) => /MP3/.test(r)), 'one row and no MP3 for a stream with no sound, got ' + rows.join(' | '));
+      await popup.keyboard.press('Escape');
+      const before = files().length;
+      await popup.click('.card .split .main');
+      await waitFor(async () => /Downloaded/.test(await cardText(popup)), 60000, '✓ Downloaded');
+      await waitFor(() => files().length > before, 10000, 'file on disk');
+      const newest = files().map((f) => path.join(dlDir, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+      expect(streams(newest).join(',') === 'video', 'expected one video stream, got ' + streams(newest).join(','));
+      await popup.close();
+      await v.page.close();
+    });
     await check('11. qualities named in the page script join the stream card', async () => {
       const mq = await openPage('multiq.html');
       const popup = await openPopup(mq.tabId);

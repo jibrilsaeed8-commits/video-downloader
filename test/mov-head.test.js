@@ -111,22 +111,22 @@ const trak = (kind, w, h, version = 0) => box('trak', join(tkhd(w, h, version), 
 
 test('movieInfo reads the duration and the video track size', () => {
   const index = box('moov', join(mvhd(600, 15000), trak('soun', 0, 0), trak('vide', 320, 180)));
-  assert.deepEqual(movieInfo(join(ftyp, index, box('mdat', filled(20, 9)))), { duration: 25, width: 320, height: 180 });
+  assert.deepEqual(movieInfo(join(ftyp, index, box('mdat', filled(20, 9)))), { duration: 25, width: 320, height: 180, hasAudio: true });
 });
 
 test('movieInfo reads version 1 (64-bit) headers', () => {
   const index = box('moov', join(mvhd(90000, 3600000, 1), trak('vide', 1920, 1080, 1)));
-  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: 40, width: 1920, height: 1080 });
+  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: 40, width: 1920, height: 1080, hasAudio: false });
 });
 
 test('movieInfo finds the index after the media too', () => {
   const index = box('moov', join(mvhd(1000, 7500), trak('vide', 1280, 720)));
-  assert.deepEqual(movieInfo(join(ftyp, box('mdat', filled(30, 9)), index)), { duration: 7.5, width: 1280, height: 720 });
+  assert.deepEqual(movieInfo(join(ftyp, box('mdat', filled(30, 9)), index)), { duration: 7.5, width: 1280, height: 720, hasAudio: false });
 });
 
 test('movieInfo with no video track still gives the duration', () => {
   const index = box('moov', join(mvhd(600, 1200), trak('soun', 0, 0)));
-  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: 2, width: null, height: null });
+  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: 2, width: null, height: null, hasAudio: true });
 });
 
 test('movieInfo is null without a whole index', () => {
@@ -138,5 +138,5 @@ test('movieInfo is null without a whole index', () => {
 
 test('movieInfo leaves an unknown duration (all ones) out', () => {
   const index = box('moov', join(mvhd(600, 0xffffffff), trak('vide', 640, 360)));
-  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: null, width: 640, height: 360 });
+  assert.deepEqual(movieInfo(join(ftyp, index)), { duration: null, width: 640, height: 360, hasAudio: false });
 });

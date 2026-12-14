@@ -613,9 +613,12 @@ export function buildSources(captures, ctx) {
       if (info.live) s.live = true;
       if (info.kind === 'master') { s.options = hlsOptions(info); s._master = true; }
       else {
+        // One quality. An fMP4 init gave the probe its size and tracks: no
+        // sound makes it a video-only option, which gets no MP3 rows.
         s.options = [{
-          id: hash('o:' + c.url), group: 'av', container: 'MP4', width: null, height: null,
-          bitrateKbps: null, sizeBytes: null, sizeIsEstimate: false, hlsVariantUrl: c.url, hlsAudioUrl: null,
+          id: hash('o:' + c.url), group: info.hasAudio === false ? 'video' : 'av', container: 'MP4',
+          width: info.width || null, height: info.height || null,
+          bitrateKbps: null, sizeBytes: info.bytes || null, sizeIsEstimate: false, hlsVariantUrl: c.url, hlsAudioUrl: null,
         }];
       }
       continue;
