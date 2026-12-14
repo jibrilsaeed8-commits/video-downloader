@@ -8,8 +8,7 @@
 import { renderCard, needsConfirm, patchProgress } from './card.js';
 import { renderStrip } from './strip.js';
 import { closeIfDetached, closePopover } from './popover.js';
-
-const ACTIVE = new Set(['queued', 'running', 'muxing', 'saving', 'recording']);
+import { ACTIVE, keepCard } from './keep-card.js';
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -209,8 +208,13 @@ function render() {
     // Don't rebuild a card while its title is being edited.
     if (!node || (cardSig.get(source.id) !== sig && !(viewOf(source.id).renaming && node.querySelector('.title-input')))) {
       const fresh = renderCard(source, view, ctx);
-      if (node) node.replaceWith(fresh); else cards.appendChild(fresh);
-      node = fresh;
+      if (node && view.job) patchProgress(node, view.job);
+      // A running job's card that would look the same keeps its node, so the
+      // Cancel button under the pointer isn't swapped out (see keep-card.js).
+      if (!node || !keepCard(view.job, node.outerHTML, fresh.outerHTML)) {
+        if (node) node.replaceWith(fresh); else cards.appendChild(fresh);
+        node = fresh;
+      }
       cardSig.set(source.id, sig);
     } else if (view.job) {
       patchProgress(node, view.job);
