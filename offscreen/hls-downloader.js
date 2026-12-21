@@ -8,6 +8,7 @@
  */
 
 import { parseM3U8 } from './m3u8-parser.js';
+import { abortError, isAbort, throwIfAborted } from './abort.js';
 
 /** HTTP statuses worth retrying; other 4xx fail immediately. */
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -30,16 +31,6 @@ function sleep(ms, signal) {
       }, { once: true });
     }
   });
-}
-
-function abortError() {
-  const e = new Error('cancelled');
-  e.name = 'AbortError';
-  return e;
-}
-
-export function isAbort(err) {
-  return !!err && (err.name === 'AbortError' || err.message === 'cancelled');
 }
 
 /** A request that gets no answer and no data for this long is given up and retried. */
@@ -107,7 +98,7 @@ export async function fetchBytes(url, init, opts = {}) {
   const signal = init && init.signal;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    if (signal && signal.aborted) throw abortError();
+    throwIfAborted(signal);
     try {
       const { resp, buf } = await fetchOnce(url, init, stallMs, what);
       if (resp.ok) return buf;
@@ -156,7 +147,7 @@ export async function downloadSegments({ segments, concurrency = 4, signal, onSe
   const ctrl = new AbortController();
   const onOuterAbort = () => ctrl.abort();
   if (signal) {
-    if (signal.aborted) throw abortError();
+    throwIfAborted(signal);
     signal.addEventListener('abort', onOuterAbort, { once: true });
   }
 

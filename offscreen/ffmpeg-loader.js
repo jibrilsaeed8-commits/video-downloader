@@ -5,6 +5,8 @@
  * before this module runs, which sets window.FFmpegWASM.
  */
 
+import { throwIfAborted } from './abort.js';
+
 /** @type {import('@ffmpeg/ffmpeg').FFmpeg | null} */
 let _instance = null;
 
@@ -78,7 +80,7 @@ function terminateFFmpeg() {
  * @param {(ratio: number) => void} [onProgress]  ffmpeg's own 0–1 estimate
  */
 export async function execAbortable(ffmpeg, args, signal, onProgress) {
-  if (signal && signal.aborted) throw cancelled();
+  throwIfAborted(signal);
   const onAbort = () => terminateFFmpeg();
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
   const onFfProgress = ({ progress }) => {
@@ -87,10 +89,10 @@ export async function execAbortable(ffmpeg, args, signal, onProgress) {
   if (onProgress && ffmpeg.on) ffmpeg.on('progress', onFfProgress);
   try {
     const code = await ffmpeg.exec(args);
-    if (signal && signal.aborted) throw cancelled();
+    throwIfAborted(signal);
     if (code !== 0) throw new Error('ffmpeg exited with code ' + code);
   } catch (err) {
-    if (signal && signal.aborted) throw cancelled();
+    throwIfAborted(signal);
     throw err;
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
@@ -98,10 +100,16 @@ export async function execAbortable(ffmpeg, args, signal, onProgress) {
   }
 }
 
-function cancelled() {
-  const e = new Error('cancelled');
-  e.name = 'AbortError';
-  return e;
+/**
+ * Delete files from ffmpeg's virtual FS, skipping any that are missing. Call it
+ * only while isLive(ffmpeg): a terminated worker's FS is gone.
+ * @param {import('@ffmpeg/ffmpeg').FFmpeg} ffmpeg
+ * @param {Iterable<string>} names
+ */
+export async function removeFiles(ffmpeg, names) {
+  for (const name of names) {
+    try { await ffmpeg.deleteFile(name); } catch { /* gone, or never written */ }
+  }
 }
 
 /** True while `inst` is still the live instance (not terminated). */

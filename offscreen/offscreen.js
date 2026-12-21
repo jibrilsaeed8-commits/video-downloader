@@ -23,12 +23,13 @@
  */
 
 import { parseM3U8 } from './m3u8-parser.js';
-import { fetchMediaPlaylist, downloadSegments, isAbort, fetchBytes } from './hls-downloader.js';
+import { fetchMediaPlaylist, downloadSegments, fetchBytes } from './hls-downloader.js';
+import { isAbort, throwIfAborted, failureOf } from './abort.js';
 import { mpdSegments, mpdLiveSegments, splitRanges } from './mpd-parser.js';
 import { isFromServiceWorker } from './sender-check.js';
 import { readIntoBlob } from './blob-reader.js';
 import { outputFor } from './job-output.js';
-import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
+import { getFFmpeg, execAbortable, isLive, toBytes, removeFiles } from './ffmpeg-loader.js';
 import { grabFrame } from './thumbnail.js';
 import { withFfmpeg } from './ffmpeg-lock.js';
 import { createRecorder, deadlineSignal } from './live-recorder.js';
@@ -62,15 +63,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // The pieces sit in ffmpeg's memory for the whole job: hold the ffmpeg lock throughout.
     withFfmpeg(() => runJob(requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency, ctrl.signal, mp3 ? 'audio' : mode, mp3, dash))
       .then((result) => finished({ requestId, ok: true, ...result }))
-      .catch((err) => {
-        const cancelled = isAbort(err) || ctrl.signal.aborted;
-        finished({
-          requestId,
-          ok: false,
-          cancelled,
-          error: cancelled ? 'Cancelled' : (err && err.message) || String(err),
-        });
-      })
+      .catch((err) => finished({ requestId, ...failureOf(err, ctrl.signal) }))
       .finally(() => activeDownloads.delete(requestId));
 
     sendResponse({ ok: true, started: true });
@@ -88,10 +81,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const fileMp3 = mp3Request(message);
     (fileMp3 ? withFfmpeg(() => runFile(requestId, url, ctrl.signal, fileMp3)) : runFile(requestId, url, ctrl.signal, null))
       .then((result) => finished({ requestId, ok: true, ...result }))
-      .catch((err) => {
-        const cancelled = isAbort(err) || ctrl.signal.aborted;
-        finished({ requestId, ok: false, cancelled, error: cancelled ? 'Cancelled' : (err && err.message) || String(err) });
-      })
+      .catch((err) => finished({ requestId, ...failureOf(err, ctrl.signal) }))
       .finally(() => activeDownloads.delete(requestId));
     sendResponse({ ok: true, started: true });
     return false;
@@ -178,7 +168,7 @@ function ratioReporter(requestId) {
   return (ratio) => {
     if (Date.now() - last < FILE_PROGRESS_MS) return;
     last = Date.now();
-    chrome.runtime.sendMessage({ type: 'hls.progress', requestId, phase: 'muxing', ratio }).catch(() => {});
+    sendProgress(requestId, { phase: 'muxing', ratio });
   };
 }
 
@@ -186,6 +176,11 @@ function ratioReporter(requestId) {
 function conversionError(err) {
   if (isAbort(err)) return err;
   return new Error('Couldn\u2019t convert to MP3 \u2014 this video may have no sound.');
+}
+
+/** Report job progress to the service worker; nobody minds if it is asleep or the popup is closed. */
+function sendProgress(requestId, extra) {
+  chrome.runtime.sendMessage({ type: 'hls.progress', requestId, ...extra }).catch(() => {});
 }
 
 function finished(msg) {
@@ -222,7 +217,7 @@ async function runFile(requestId, url, signal, mp3 = null) {
     onBytes: (bytes) => {
       if (Date.now() - last < FILE_PROGRESS_MS) return;
       last = Date.now();
-      chrome.runtime.sendMessage({ type: 'hls.progress', requestId, done: 0, total, bytes }).catch(() => {});
+      sendProgress(requestId, { done: 0, total, bytes });
     },
   });
   if (!mp3) return { blobUrl: URL.createObjectURL(blob), sizeBytes: blob.size };
@@ -234,7 +229,7 @@ const MAX_CONVERT_BYTES = 1536 * 1024 * 1024;
 
 /** Encode a downloaded file's audio to MP3 in ffmpeg's virtual FS. */
 async function convertToMp3(ffmpeg, requestId, blob, signal, mp3) {
-  chrome.runtime.sendMessage({ type: 'hls.progress', requestId, phase: 'muxing' }).catch(() => {});
+  sendProgress(requestId, { phase: 'muxing' });
   const tag = 'f' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
   const inFile = tag + '_in';
   const outFile = tag + '_out.mp3';
@@ -243,15 +238,12 @@ async function convertToMp3(ffmpeg, requestId, blob, signal, mp3) {
     try {
       await execAbortable(ffmpeg, ['-i', inFile, ...mp3Args(mp3), outFile], signal, ratioReporter(requestId));
     } catch (err) { throw conversionError(err); }
-    try { await ffmpeg.deleteFile(inFile); } catch { /* ignore */ }
+    await removeFiles(ffmpeg, [inFile]); // early free; the finally covers a failure
     const out = toBytes(await ffmpeg.readFile(outFile));
-    if (signal.aborted) throw new Error('cancelled');
+    throwIfAborted(signal);
     return { blobUrl: URL.createObjectURL(new Blob([out], { type: 'audio/mpeg' })), sizeBytes: out.byteLength };
   } finally {
-    if (isLive(ffmpeg)) {
-      try { await ffmpeg.deleteFile(inFile); } catch { /* gone */ }
-      try { await ffmpeg.deleteFile(outFile); } catch { /* not created */ }
-    }
+    if (isLive(ffmpeg)) await removeFiles(ffmpeg, [inFile, outFile]);
   }
 }
 
@@ -281,15 +273,10 @@ async function convertToMp3(ffmpeg, requestId, blob, signal, mp3) {
  * @returns {Promise<{blobUrl: string, sizeBytes: number}>}
  */
 async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode = 'av', mp3 = null, dash = null) {
-  const progress = (extra) => {
-    chrome.runtime.sendMessage({ type: 'hls.progress', requestId, ...extra })
-      .catch(() => { /* SW asleep / popup closed */ });
-  };
-
   // Load ffmpeg first: fail fast if vendor files are missing, before
   // spending minutes downloading.
   const ffmpeg = await getFFmpeg();
-  if (signal.aborted) throw new Error('cancelled');
+  throwIfAborted(signal);
 
   const tag = 'j' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
   const audioOnly = mode === 'audio';
@@ -333,12 +320,12 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
         onFetched: (n) => {
           done++;
           bytes += n;
-          progress({ done, total, bytes });
+          sendProgress(requestId, { done, total, bytes });
         },
       });
     }
 
-    progress({ phase: 'muxing' });
+    sendProgress(requestId, { phase: 'muxing' });
 
     const args = [];
     for (const t of tracks) args.push('-i', 'concat:' + t.files.join('|'));
@@ -363,20 +350,18 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
     }
 
     // Free inputs before reading the output back (lower peak memory).
-    await deleteAll(ffmpeg, written);
+    await removeFiles(ffmpeg, written);
+    written.clear();
     const out = toBytes(await ffmpeg.readFile(outFile));
-    try { await ffmpeg.deleteFile(outFile); } catch { /* ignore */ }
-    if (signal.aborted) throw new Error('cancelled');
+    await removeFiles(ffmpeg, [outFile]);
+    throwIfAborted(signal);
 
     const blobUrl = URL.createObjectURL(new Blob([out], { type: output.type }));
     return { blobUrl, sizeBytes: out.byteLength };
   } finally {
     // On failure/cancel, clean up whatever reached the FS — unless the
     // worker was terminated, in which case its FS is already gone.
-    if (isLive(ffmpeg)) {
-      await deleteAll(ffmpeg, written);
-      try { await ffmpeg.deleteFile(outFile); } catch { /* not created */ }
-    }
+    if (isLive(ffmpeg)) await removeFiles(ffmpeg, [...written, outFile]);
   }
 }
 
@@ -404,13 +389,6 @@ async function dashTrackSegments(mpdUrl, mpdText, key, signal) {
   if (!wholeFile) return segments;
   const size = await remoteSize(segments[0].url, signal);
   return size ? splitRanges(segments[0].url, size) : segments;
-}
-
-async function deleteAll(ffmpeg, names) {
-  for (const name of names) {
-    try { await ffmpeg.deleteFile(name); } catch { /* ignore */ }
-  }
-  names.clear();
 }
 
 // ============================================================
@@ -520,10 +498,7 @@ function startRecording(requestId, src, { limits, mp3, audioOnly, container, fro
   recordings.set(requestId, { ctrl, rec });
   rec.done
     .then((r) => finished({ requestId, ok: true, sizeBytes: r.bytes }))
-    .catch((err) => {
-      const cancelled = isAbort(err) || signal.aborted;
-      finished({ requestId, ok: false, cancelled, error: cancelled ? 'Cancelled' : (err && err.message) || String(err) });
-    })
+    .catch((err) => finished({ requestId, ...failureOf(err, signal) }))
     .finally(() => recordings.delete(requestId));
 }
 
@@ -535,7 +510,7 @@ function startRecording(requestId, src, { limits, mp3, audioOnly, container, fro
  */
 async function joinLivePart(requestId, video, audio, n, signal, output, mp3) {
   const ffmpeg = await getFFmpeg();
-  if (signal.aborted) throw new Error('cancelled');
+  throwIfAborted(signal);
   const tag = 'r' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8) + '_' + n;
   const dir = '/' + tag;
   const { file: out, type, adtsToAsc } = output(tag);
@@ -565,9 +540,9 @@ async function joinLivePart(requestId, video, audio, n, signal, output, mp3) {
   } finally {
     if (isLive(ffmpeg)) {
       if (mounted) { try { await ffmpeg.unmount(dir); } catch { /* gone */ } }
-      else for (const b of blobs) { try { await ffmpeg.deleteFile(dir + '/' + b.name); } catch { /* not written */ } }
+      else await removeFiles(ffmpeg, blobs.map((b) => dir + '/' + b.name));
       try { await ffmpeg.deleteDir(dir); } catch { /* gone */ }
-      try { await ffmpeg.deleteFile(out); } catch { /* not created */ }
+      await removeFiles(ffmpeg, [out]);
     }
   }
 }

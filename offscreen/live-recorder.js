@@ -10,6 +10,7 @@
  *
  * All I/O comes in as functions so the loop runs in node tests.
  */
+import { abortError } from './abort.js';
 import { takeNew, partFull, audioCutCount, refreshDelayMs, PART_SECONDS, PART_BYTES } from './live-track.js';
 
 /** No new video piece for this long ends the recording. */
@@ -40,12 +41,6 @@ export function deadlineSignal(parents, ms) {
       for (const p of list) p.removeEventListener('abort', onParent);
     },
   };
-}
-
-function abortError() {
-  const e = new Error('cancelled');
-  e.name = 'AbortError';
-  return e;
 }
 
 /**
