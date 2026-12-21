@@ -81,11 +81,6 @@ function variantName(attrs) {
 export function parseM3U8(text, baseUrl) {
   var lines = text.split(/\r?\n/);
   var isMaster = false;
-  var variants = [];
-  var segments = [];
-  var totalDuration = 0;
-  var targetDuration = 0;
-  var encrypted = false;
 
   // Master detection pass
   for (var i = 0; i < lines.length; i++) {
@@ -95,90 +90,112 @@ export function parseM3U8(text, baseUrl) {
     }
   }
 
-  if (isMaster) {
-    // ---- Master playlist ----
-    var pendingVariant = null;
-    /** GROUP-ID → Array<{uri, isDefault}> for TYPE=AUDIO renditions */
-    var audioGroups = {};
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
-      if (!line || line === '#EXTM3U') continue;
+  if (isMaster) return parseMaster(lines, baseUrl);
+  return parseMedia(lines, text, baseUrl);
+}
 
-      if (line.startsWith('#EXT-X-MEDIA:')) {
-        var media = parseAttrs(line.slice('#EXT-X-MEDIA:'.length));
-        if (media['TYPE'] === 'AUDIO' && media['GROUP-ID']) {
-          var g = audioGroups[media['GROUP-ID']] || (audioGroups[media['GROUP-ID']] = []);
-          g.push({
-            uri: media['URI'] ? resolveUrl(media['URI'], baseUrl) : null,
-            isDefault: media['DEFAULT'] === 'YES',
-            name: media['NAME'] || media['LANGUAGE'] || 'audio',
-          });
-        }
-        continue;
-      }
+/**
+ * The variants of a master playlist, best first, with their audio renditions.
+ * @param {string[]} lines
+ * @param {string} baseUrl
+ * @returns {{kind: 'master', variants: object[], audioOnly: Array<{url: string, name: string}>}}
+ */
+function parseMaster(lines, baseUrl) {
+  var variants = [];
+  var pendingVariant = null;
+  /** GROUP-ID → Array<{uri, isDefault}> for TYPE=AUDIO renditions */
+  var audioGroups = {};
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (!line || line === '#EXTM3U') continue;
 
-      if (line.startsWith('#EXT-X-STREAM-INF:')) {
-        var attrStr = line.slice('#EXT-X-STREAM-INF:'.length);
-        pendingVariant = parseAttrs(attrStr);
-        continue;
-      }
-
-      if (pendingVariant && !line.startsWith('#')) {
-        var url = resolveUrl(line, baseUrl);
-        variants.push({
-          url,
-          bandwidth: pendingVariant['BANDWIDTH'] ? parseInt(pendingVariant['BANDWIDTH'], 10) : 0,
-          resolution: pendingVariant['RESOLUTION'] || null,
-          codecs: pendingVariant['CODECS'] || null,
-          frameRate: parseFloat(pendingVariant['FRAME-RATE']) || null,
-          name: variantName(pendingVariant),
-          audioGroup: pendingVariant['AUDIO'] || null,
+    if (line.startsWith('#EXT-X-MEDIA:')) {
+      var media = parseAttrs(line.slice('#EXT-X-MEDIA:'.length));
+      if (media['TYPE'] === 'AUDIO' && media['GROUP-ID']) {
+        var g = audioGroups[media['GROUP-ID']] || (audioGroups[media['GROUP-ID']] = []);
+        g.push({
+          uri: media['URI'] ? resolveUrl(media['URI'], baseUrl) : null,
+          isDefault: media['DEFAULT'] === 'YES',
+          name: media['NAME'] || media['LANGUAGE'] || 'audio',
         });
-        pendingVariant = null;
-        continue;
       }
+      continue;
     }
 
-    // Attach the audio rendition for each variant's AUDIO group: the DEFAULT
-    // one, else the first that has a URI. A rendition without a URI means the
-    // audio is already inside the variant stream.
-    variants.forEach(function(v) {
-      var group = v.audioGroup ? audioGroups[v.audioGroup] : null;
-      var pick = null;
-      if (group && group.length) {
-        pick = group.find(function(r) { return r.isDefault && r.uri; }) ||
-               group.find(function(r) { return r.uri; }) || null;
-      }
-      v.audioUrl = pick && pick.uri !== v.url ? pick.uri : null;
-      delete v.audioGroup;
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      var attrStr = line.slice('#EXT-X-STREAM-INF:'.length);
+      pendingVariant = parseAttrs(attrStr);
+      continue;
+    }
 
-      var dims = (v.resolution || '').split('x');
-      v.width = dims.length === 2 ? parseInt(dims[0], 10) || null : null;
-      v.height = dims.length === 2 ? parseInt(dims[1], 10) || null : null;
-      // In-stream audio if CODECS names an audio codec; unknown CODECS is
-      // assumed to carry audio (most muxed streams omit it).
-      v.hasAudio = !!v.audioUrl || !v.codecs || /mp4a|ac-3|ec-3|opus|mp3/i.test(v.codecs);
-    });
-
-    // Audio renditions that have their own playlist (for "audio only").
-    var audioOnly = [];
-    var seenAudio = {};
-    Object.keys(audioGroups).forEach(function(gid) {
-      audioGroups[gid].forEach(function(r) {
-        if (r.uri && !seenAudio[r.uri]) {
-          seenAudio[r.uri] = true;
-          audioOnly.push({ url: r.uri, name: r.name });
-        }
+    if (pendingVariant && !line.startsWith('#')) {
+      var url = resolveUrl(line, baseUrl);
+      variants.push({
+        url,
+        bandwidth: pendingVariant['BANDWIDTH'] ? parseInt(pendingVariant['BANDWIDTH'], 10) : 0,
+        resolution: pendingVariant['RESOLUTION'] || null,
+        codecs: pendingVariant['CODECS'] || null,
+        frameRate: parseFloat(pendingVariant['FRAME-RATE']) || null,
+        name: variantName(pendingVariant),
+        audioGroup: pendingVariant['AUDIO'] || null,
       });
-    });
-
-    // Sort descending by bandwidth
-    variants.sort(function(a, b) { return b.bandwidth - a.bandwidth; });
-
-    return { kind: 'master', variants, audioOnly };
+      pendingVariant = null;
+      continue;
+    }
   }
 
-  // ---- Media playlist ----
+  // Attach the audio rendition for each variant's AUDIO group: the DEFAULT
+  // one, else the first that has a URI. A rendition without a URI means the
+  // audio is already inside the variant stream.
+  variants.forEach(function(v) {
+    var group = v.audioGroup ? audioGroups[v.audioGroup] : null;
+    var pick = null;
+    if (group && group.length) {
+      pick = group.find(function(r) { return r.isDefault && r.uri; }) ||
+             group.find(function(r) { return r.uri; }) || null;
+    }
+    v.audioUrl = pick && pick.uri !== v.url ? pick.uri : null;
+    delete v.audioGroup;
+
+    var dims = (v.resolution || '').split('x');
+    v.width = dims.length === 2 ? parseInt(dims[0], 10) || null : null;
+    v.height = dims.length === 2 ? parseInt(dims[1], 10) || null : null;
+    // In-stream audio if CODECS names an audio codec; unknown CODECS is
+    // assumed to carry audio (most muxed streams omit it).
+    v.hasAudio = !!v.audioUrl || !v.codecs || /mp4a|ac-3|ec-3|opus|mp3/i.test(v.codecs);
+  });
+
+  // Audio renditions that have their own playlist (for "audio only").
+  var audioOnly = [];
+  var seenAudio = {};
+  Object.keys(audioGroups).forEach(function(gid) {
+    audioGroups[gid].forEach(function(r) {
+      if (r.uri && !seenAudio[r.uri]) {
+        seenAudio[r.uri] = true;
+        audioOnly.push({ url: r.uri, name: r.name });
+      }
+    });
+  });
+
+  // Sort descending by bandwidth
+  variants.sort(function(a, b) { return b.bandwidth - a.bandwidth; });
+
+  return { kind: 'master', variants, audioOnly };
+}
+
+/**
+ * The segments of a media playlist, init segments included.
+ * @param {string[]} lines
+ * @param {string} text  the whole playlist (for the ENDLIST check)
+ * @param {string} baseUrl
+ * @returns {{kind: 'media', segments: object[], totalDuration: number,
+ *   targetDuration: number, encrypted: boolean, live: boolean}}
+ */
+function parseMedia(lines, text, baseUrl) {
+  var segments = [];
+  var totalDuration = 0;
+  var targetDuration = 0;
+  var encrypted = false;
   var pendingDuration = null;
   var pendingByteRange = null;
   var byteRangeOffset = 0; // running offset for relative byte-ranges
