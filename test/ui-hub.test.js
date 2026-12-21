@@ -1,8 +1,7 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHub, DEBOUNCE_MS } from '../background/ui-hub.js';
-
-const flush = () => new Promise((r) => setImmediate(r));
+import { flush } from './helpers/async.js';
 
 function fakePort() {
   const sent = [];

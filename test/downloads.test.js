@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createQueue, HISTORY_CAP, partFilename, HLS_LOST_GRACE_MS } from '../background/downloads.js';
+import { sleep } from './helpers/async.js';
 
 function memStore() {
   const data = {};
@@ -567,7 +568,7 @@ async function stuckInSaving() {
   const job = await q.enqueue(hls(1));
   deps.downloads.download = () => new Promise(() => {}); // the worker dies before this answers
   q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/9', sizeBytes: 10 });
-  await new Promise((r) => setTimeout(r, 20));
+  await sleep(20);
   // Read through a fresh queue: this one is stuck waiting on that download.
   const [j] = await createQueue(deps).listActive();
   assert.equal(j.state, 'saving');

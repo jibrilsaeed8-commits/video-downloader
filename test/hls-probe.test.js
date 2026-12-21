@@ -1,32 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { probeHls } from '../background/hls-probe.js';
+import { box, join, mvhd, trak } from './helpers/mp4.js';
 
 // --- a tiny fMP4 init segment (ftyp + moov) for the EXT-X-MAP tests ---
-function box(type, body) {
-  const out = new Uint8Array(8 + body.length);
-  new DataView(out.buffer).setUint32(0, out.length);
-  out.set(new TextEncoder().encode(type), 4);
-  out.set(body, 8);
-  return out;
-}
-const cat = (...parts) => {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
-};
-function trak(kind, w, h) {
-  const tkhd = new Uint8Array(84);
-  const dv = new DataView(tkhd.buffer);
-  dv.setUint32(76, w * 65536);
-  dv.setUint32(80, h * 65536);
-  const hdlr = new Uint8Array(24);
-  hdlr.set(new TextEncoder().encode(kind), 8);
-  return box('trak', cat(box('tkhd', tkhd), box('mdia', box('hdlr', hdlr))));
-}
-const mvhd = box('mvhd', new Uint8Array(96));
-const initOf = (...traks) => cat(box('ftyp', new Uint8Array(8)), box('moov', cat(mvhd, ...traks)));
+const initOf = (...traks) => join(box('ftyp', new Uint8Array(8)), box('moov', join(mvhd(0, 0), ...traks)));
 
 function fakeFetch(map) {
   return async (url) => {
@@ -107,7 +85,7 @@ const FMP4 = (mapAttrs) => '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n
 
 test('media playlist with an fMP4 init: the video size and the audio track come from it', async () => {
   const init = initOf(trak('vide', 1080, 1920));
-  const file = cat(init, new Uint8Array(1700 - init.length));
+  const file = join(init, new Uint8Array(1700 - init.length));
   const seen = [];
   const r = await probeHls('https://h.test/hd.m3u8', rangeFetch({
     'https://h.test/hd.m3u8': FMP4(`,BYTERANGE="${init.length}@0"`), 'https://h.test/media.m4s': file,
@@ -122,7 +100,7 @@ test('media playlist with an fMP4 init: the video size and the audio track come 
 test('media playlist with byte ranges throughout: the exact size is known', async () => {
   const init = initOf(trak('vide', 640, 360), trak('soun', 0, 0));
   const r = await probeHls('https://h.test/a.m3u8', rangeFetch({
-    'https://h.test/a.m3u8': FMP4(`,BYTERANGE="${init.length}@0"`), 'https://h.test/media.m4s': cat(init, new Uint8Array(2000)),
+    'https://h.test/a.m3u8': FMP4(`,BYTERANGE="${init.length}@0"`), 'https://h.test/media.m4s': join(init, new Uint8Array(2000)),
   }));
   assert.equal(r.hasAudio, true);
   assert.equal(r.bytes, init.length + 1000 + 500);
@@ -132,7 +110,7 @@ test('an init with no byte range is read from the start, 64 KB at most', async (
   const init = initOf(trak('vide', 1280, 720));
   const seen = [];
   const r = await probeHls('https://h.test/b.m3u8', rangeFetch({
-    'https://h.test/b.m3u8': FMP4(''), 'https://h.test/media.m4s': cat(init, new Uint8Array(100)),
+    'https://h.test/b.m3u8': FMP4(''), 'https://h.test/media.m4s': join(init, new Uint8Array(100)),
   }, seen));
   assert.equal(r.height, 720);
   assert.deepEqual(seen[1], ['https://h.test/media.m4s', 'bytes=0-65535']);
@@ -155,7 +133,7 @@ test('a live playlist gets no size: it keeps growing', async () => {
   const init = initOf(trak('vide', 640, 360));
   const live = FMP4(`,BYTERANGE="${init.length}@0"`).replace('#EXT-X-ENDLIST', '');
   const r = await probeHls('https://h.test/live.m3u8', rangeFetch({
-    'https://h.test/live.m3u8': live, 'https://h.test/media.m4s': cat(init, new Uint8Array(2000)),
+    'https://h.test/live.m3u8': live, 'https://h.test/media.m4s': join(init, new Uint8Array(2000)),
   }));
   assert.equal(r.live, true);
   assert.equal(r.bytes, undefined);
