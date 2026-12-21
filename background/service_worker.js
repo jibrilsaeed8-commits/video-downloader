@@ -23,7 +23,7 @@ import {
   resolveKind,
   mergeCapture,
 } from './media-utils.js';
-import { buildSources, effectiveFilename, frameTarget } from './sources.js';
+import { buildSources, effectiveFilename } from './sources.js';
 import { contentScriptFiles } from './content-scripts.js';
 import { probeHls } from './hls-probe.js';
 import { probeDash } from './dash-probe.js';
@@ -33,6 +33,7 @@ import { saveSettings, normalizeSettings, onSettingsChanged } from './settings.j
 import { createSettingsCache } from './settings-cache.js';
 import { createBadge } from './badge.js';
 import { createOffscreenClient, createOffscreenAdapter } from './offscreen-client.js';
+import { createPreviewFrames } from './preview-frames.js';
 import { joinDownloadPath } from './filename-core.js';
 import { createRefererRules } from './referer.js';
 import { checkFile } from './file-check.js';
@@ -106,47 +107,6 @@ const hub = createHub({
   listJobs: () => queue.listActive(),
 });
 
-// =============================================================================
-// Preview frames for cards with no site thumbnail (grabbed in the offscreen doc)
-// =============================================================================
-
-/** Capture URLs already tried (dedupKey); a failure isn't retried. */
-const frameTried = new Set();
-let frameChain = Promise.resolve();
-
-/**
- * Grab a frame for each card with no thumbnail (or, with `force`, one whose
- * thumbnail failed to load). One at a time, in the background.
- */
-function requestFrames(tabId, sources, force = false) {
-  for (const s of sources) {
-    if (s.frame || (s.thumbnail && !force)) continue;
-    const target = frameTarget(s);
-    if (!target) continue;
-    const key = dedupKey(target.captureUrl);
-    if (frameTried.has(key)) continue;
-    frameTried.add(key);
-    frameChain = frameChain.then(() => grabFrameFor(tabId, target, key)).catch(() => {});
-  }
-}
-
-async function grabFrameFor(tabId, target, key) {
-  await ensureOffscreen();
-  const reply = await chrome.runtime.sendMessage({ type: 'thumb.grab', kind: target.kind, url: target.url, key: target.key });
-  maybeCloseOffscreen();
-  if (reply && reply.busy) { frameTried.delete(key); return; } // ffmpeg busy: next popup update retries
-  if (!reply || !reply.dataUrl) return;
-  const e = (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
-  if (!e) return;
-  e.frame = reply.dataUrl;
-  // The decoded size (or the file's index) names the quality of a file the page
-  // never played; the index also gives a duration the page couldn't read.
-  if (!e.height && reply.width > 0 && reply.height > 0) { e.width = reply.width; e.height = reply.height; }
-  if (!(e.duration > 0) && reply.duration > 0) e.duration = reply.duration;
-  persistCaptures(tabId);
-  tabChanged(tabId);
-}
-
 const badge = createBadge({ getTabState });
 /** Something about a tab's cards changed: refresh open popups and the badge. */
 function tabChanged(tabId) {
@@ -166,6 +126,20 @@ function persistCaptures(tabId) {
     session.set({ [`captures:${tabId}`]: captureMap.get(tabId) || [] });
   }, PERSIST_MS));
 }
+
+/** The tab's capture whose dedupKey is `key`. */
+function findCapture(tabId, key) {
+  return (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
+}
+
+// Preview frames for cards with no site thumbnail (grabbed in the offscreen doc).
+const { requestFrames, forgetTried: forgetTriedFrames } = createPreviewFrames({
+  ensureOffscreen: () => ensureOffscreen(),
+  maybeCloseOffscreen: () => maybeCloseOffscreen(),
+  findCapture,
+  persist: persistCaptures,
+  onChange: tabChanged,
+});
 
 // CDNs that refuse requests without the site's Referer (HTTP 412/403) get
 // it on the extension's own requests; see referer.js.
@@ -245,7 +219,7 @@ async function checkFileCapture(tabId, url) {
   try {
     const info = await checkFile(url);
     if (!info) return; // refused / offline: unknown, keep the card
-    const e = (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
+    const e = findCapture(tabId, key);
     if (!e) return;
     if (!e.contentType) e.contentType = info.contentType;
     if (e.contentLength == null && info.contentLength) e.contentLength = info.contentLength;
@@ -327,7 +301,7 @@ function forgetTab(tabId, { keepEmptyCaptures }) {
 
 function clearTab(tabId) {
   forgetTab(tabId, { keepEmptyCaptures: true });
-  frameTried.clear(); // reloaded pages get their frames again
+  forgetTriedFrames(); // reloaded pages get their frames again
   tabChanged(tabId);
 }
 
