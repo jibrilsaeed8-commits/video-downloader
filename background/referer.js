@@ -40,7 +40,7 @@ function hostOf(url) {
  * in Firefox (where runtime.id is the add-on id, which never shows up as a
  * request's initiator). Null outside an extension.
  */
-export function extensionHost() {
+function extensionHost() {
   try {
     return new URL(chrome.runtime.getURL('')).hostname || null;
   } catch {

@@ -20,6 +20,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   liveFromStart: false,
 });
 
+/** Bounds for how many downloads run at once. */
+export const MAX_CONCURRENT_MIN = 1;
+export const MAX_CONCURRENT_MAX = 6;
+
 const QUALITIES = ['highest', '1080', '720', '480'];
 const AUDIO_QUALITIES = ['320', '192', '128'];
 const SORTS = ['smart', 'newest', 'oldest'];
@@ -54,7 +58,7 @@ export function normalizeSettings(raw) {
   for (const k of BOOLS) {
     if (typeof flat[k] === 'boolean') out[k] = flat[k];
   }
-  out.maxConcurrent = clampInt(flat.maxConcurrent, 1, 6, DEFAULT_SETTINGS.maxConcurrent);
+  out.maxConcurrent = clampInt(flat.maxConcurrent, MAX_CONCURRENT_MIN, MAX_CONCURRENT_MAX, DEFAULT_SETTINGS.maxConcurrent);
   out.chunks = clampInt(flat.chunks, 1, 16, DEFAULT_SETTINGS.chunks);
   out.quality = QUALITIES.includes(flat.quality) ? flat.quality : DEFAULT_SETTINGS.quality;
   out.audioQuality = AUDIO_QUALITIES.includes(String(flat.audioQuality)) ? String(flat.audioQuality) : DEFAULT_SETTINGS.audioQuality;

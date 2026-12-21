@@ -13,7 +13,7 @@ const DASH_CT = /^application\/dash\+xml/i;
 const PROGRESSIVE_EXT = /\.(mp4|webm|mov|mkv|m4v)(\?|#|$)/i;
 const HLS_EXT = /\.m3u8(\?|#|$)/i;
 const DASH_EXT = /\.mpd(\?|#|$)/i;
-export const SEGMENT_EXT = /\.(ts|m4s|aac|cmfa|cmfv)$/i;
+const SEGMENT_EXT = /\.(ts|m4s|aac|cmfa|cmfv)$/i;
 /** Audio files: the network sniffer never captures them; page-scan reports of them are UI sounds. */
 const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|flac|m4a|weba|mid|midi)$/i;
 
@@ -83,7 +83,7 @@ export function ignoredCapture(entry) {
 }
 
 /** True for an address on this machine or the local network. */
-export function isPrivateAddress(url) {
+function isPrivateAddress(url) {
   let host;
   try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;

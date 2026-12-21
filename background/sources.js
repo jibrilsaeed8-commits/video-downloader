@@ -193,7 +193,7 @@ function fmtOption(c) {
 /** CODECS that name a video codec. */
 const VIDEO_CODEC = /avc|hvc|hev|vp0|vp8|vp9|av01|mp4v/i;
 /** MP3 bitrates offered for every source with sound, best first. */
-export const MP3_KBPS = [320, 192, 128];
+const MP3_KBPS = [320, 192, 128];
 /** Bitrate of the one MP3 row each other named audio track (a dubbed language) gets. */
 const TRACK_MP3_KBPS = 192;
 /** Height MP3 conversion prefers when it has to take the audio out of a video stream. */
@@ -373,6 +373,18 @@ function mp3Base(source) {
   return av.reduce((a, b) => ((b.height || 0) > (a.height || 0) ? b : a));
 }
 
+/** One MP3 row; `from` is what the id hashes, `extra` the source fields (url, hls*, dash*, name…). */
+function mp3Row(source, kbps, from, extra) {
+  return {
+    id: hash('o:mp3:' + kbps + ':' + from),
+    group: 'audio', container: 'MP3', mp3Kbps: kbps,
+    width: null, height: null, bitrateKbps: kbps,
+    sizeBytes: estimate(kbps * 1000, source.duration),
+    sizeIsEstimate: true,
+    ...extra,
+  };
+}
+
 function mp3Options(source) {
   const base = mp3Base(source);
   if (!base) return [];
@@ -381,23 +393,13 @@ function mp3Options(source) {
     const dashAudio = base.dashAudio || null;
     const dashVideo = dashAudio ? null : base.dashVideo;
     const from = base.dashUrl + '|' + (dashAudio || dashVideo);
-    return MP3_KBPS.map((k) => ({
-      id: hash('o:mp3:' + k + ':' + from),
-      group: 'audio', container: 'MP3', mp3Kbps: k,
-      width: null, height: null, bitrateKbps: k,
-      sizeBytes: estimate(k * 1000, source.duration),
-      sizeIsEstimate: true,
+    return MP3_KBPS.map((k) => mp3Row(source, k, from, {
       url: null, hlsVariantUrl: null, hlsAudioUrl: null,
       dashUrl: base.dashUrl, dashVideo, dashAudio,
     }));
   }
   const from = base.hlsVariantUrl || base.url;
-  const main = MP3_KBPS.map((k) => ({
-    id: hash('o:mp3:' + k + ':' + from),
-    group: 'audio', container: 'MP3', mp3Kbps: k,
-    width: null, height: null, bitrateKbps: k,
-    sizeBytes: estimate(k * 1000, source.duration),
-    sizeIsEstimate: true,
+  const main = MP3_KBPS.map((k) => mp3Row(source, k, from, {
     url: base.hlsVariantUrl ? null : base.url,
     hlsVariantUrl: base.hlsVariantUrl || null,
     hlsAudioUrl: null,
@@ -405,12 +407,8 @@ function mp3Options(source) {
   // Other named HLS audio tracks (YouTube's dubbed languages): one MP3 row each.
   const tracks = source.options.filter((o) => o.group === 'audio' && o.hlsVariantUrl && o.name
     && !o.mp3Kbps && o.hlsVariantUrl !== base.hlsVariantUrl);
-  return main.concat(tracks.map((t) => ({
-    id: hash('o:mp3:' + TRACK_MP3_KBPS + ':' + t.hlsVariantUrl),
-    group: 'audio', container: 'MP3', mp3Kbps: TRACK_MP3_KBPS, name: t.name, mp3Of: t.id,
-    width: null, height: null, bitrateKbps: TRACK_MP3_KBPS,
-    sizeBytes: estimate(TRACK_MP3_KBPS * 1000, source.duration),
-    sizeIsEstimate: true,
+  return main.concat(tracks.map((t) => mp3Row(source, TRACK_MP3_KBPS, t.hlsVariantUrl, {
+    name: t.name, mp3Of: t.id,
     url: null, hlsVariantUrl: t.hlsVariantUrl, hlsAudioUrl: null,
   })));
 }
