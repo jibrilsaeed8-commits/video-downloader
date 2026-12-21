@@ -27,6 +27,12 @@ let atLoad;
 
 before(async () => {
   stub = installChromeStub();
+  // A tab the worker knew before it was stopped: restore() brings it back.
+  stub.chrome.storage.session.data['captures:3'] = [{
+    id: 'restored', url: 'https://cdn.example.com/old.mp4', kind: 'progressive', contentType: 'video/mp4',
+    contentLength: null, foundAt: 1, pageUrl: null, pageTitle: null, source: 'network', extractor: false,
+    thumbnail: 'https://cdn.example.com/old.jpg',
+  }];
   await import('../background/service_worker.js');
   atLoad = stub.registrations.map((r) => r.event);
 });
@@ -73,6 +79,10 @@ test('every listener is added synchronously at load, in order', () => {
 test('no listener is added later, once restore and rehydrate have run', async () => {
   await wait(50);
   assert.deepEqual(stub.registrations.map((r) => r.event), EXPECTED_AT_LOAD);
+});
+
+test('restored tabs are reported changed once restore has run', async () => {
+  await until(() => stub.chrome.action.badgeText[3] === '1', 'badge of the restored tab');
 });
 
 test('popup requests are answered asynchronously; other senders are ignored', async () => {
