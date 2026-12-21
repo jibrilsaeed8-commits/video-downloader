@@ -32,9 +32,9 @@ import { createHub } from './ui-hub.js';
 import { saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
 import { createSettingsCache } from './settings-cache.js';
 import { createBadge } from './badge.js';
+import { createOffscreenClient, createOffscreenAdapter } from './offscreen-client.js';
 import { joinDownloadPath } from './filename-core.js';
 import { createRefererRules } from './referer.js';
-import { createOffscreenHost } from './offscreen-host.js';
 import { checkFile } from './file-check.js';
 
 const FIFO_CAP = 200;
@@ -44,7 +44,6 @@ const MAX_CUSTOM_NAME = 150;
 const POLL_MS = 1000;
 /** Every this many polls, ask the offscreen document which HLS jobs it still runs. */
 const HLS_CHECK_TICKS = 5;
-const OFFSCREEN_GRACE_MS = 30_000;
 
 /** Optional capture fields content scripts may send (card metadata). */
 const CARD_FIELDS = ['videoId', 'title', 'thumbnail', 'duration', 'width', 'height',
@@ -419,58 +418,8 @@ function captureFromMessage(partial) {
 // Offscreen document (HLS fetch + ffmpeg mux)
 // =============================================================================
 
-let creatingOffscreen = null;
-let offscreenCloseTimer = null;
-// chrome.offscreen in Chrome and Edge; an iframe in Firefox's event page.
-const offscreenHost = createOffscreenHost({
-  offscreen: chrome.offscreen, document: globalThis.document, getURL: (p) => chrome.runtime.getURL(p),
-});
-
-function ensureOffscreen() {
-  if (!creatingOffscreen) {
-    creatingOffscreen = (async () => {
-      if (await offscreenHost.has().catch(() => false)) return;
-      await offscreenHost.open();
-    })().finally(() => { creatingOffscreen = null; });
-  }
-  return creatingOffscreen;
-}
-
-/** Close the offscreen doc once no HLS job (incl. one saving its blob) remains. */
-function maybeCloseOffscreen() {
-  if (offscreenCloseTimer) clearTimeout(offscreenCloseTimer);
-  offscreenCloseTimer = setTimeout(async () => {
-    offscreenCloseTimer = null;
-    try {
-      // Inside the queue's chain: no HLS job can start between check and close.
-      await queue.exclusive(async (jobs) => {
-        if (jobs.some(usesOffscreen)) return;
-        if (await offscreenHost.has()) await offscreenHost.close();
-      });
-    } catch { /* already gone */ }
-  }, OFFSCREEN_GRACE_MS);
-}
-
-let hlsMissedOnce = new Set();
-
-/**
- * Fail busy HLS jobs the offscreen document lost (crash, closed). A job must
- * be missing on two checks in a row: one that just ended may be missing for a
- * moment while its hls.finished message is still on the way.
- */
-async function checkHls() {
-  let active = [];
-  if (await offscreenHost.has().catch(() => false)) {
-    const reply = await chrome.runtime.sendMessage({ type: 'hls.status' }).catch(() => null);
-    if (!reply || !Array.isArray(reply.active)) return; // can't tell: leave jobs alone
-    active = reply.active;
-  }
-  const missing = (await queue.listActive())
-    .filter((j) => usesOffscreen(j) && !active.includes(j.id)).map((j) => j.id);
-  const firstMiss = missing.filter((id) => !hlsMissedOnce.has(id));
-  hlsMissedOnce = new Set(missing);
-  await queue.reconcileHls([...active, ...firstMiss]);
-}
+// Read lazily: the queue is built below with this client's adapter.
+const { ensureOffscreen, maybeCloseOffscreen, checkHls } = createOffscreenClient({ getQueue: () => queue });
 
 // =============================================================================
 // Download queue
@@ -490,64 +439,7 @@ const queue = createQueue({
       type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message,
     });
   },
-  offscreen: {
-    async start(job) {
-      await ensureOffscreen();
-      const reply = await chrome.runtime.sendMessage({
-        type: 'hls.download',
-        requestId: job.id,
-        mediaPlaylistUrl: job.option.hlsVariantUrl,
-        audioPlaylistUrl: job.option.hlsAudioUrl || null,
-        concurrency: (await getSettings()).chunks,
-        mode: job.mode,
-        mp3Kbps: job.option.mp3Kbps || null,
-        title: (job.meta && job.meta.name) || '',
-        dashUrl: job.option.dashUrl || null,
-        dashVideo: job.option.dashVideo || null,
-        dashAudio: job.option.dashAudio || null,
-        container: job.option.container || null,
-      });
-      if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the job');
-    },
-    async fetchFile(job) {
-      await ensureOffscreen();
-      const reply = await chrome.runtime.sendMessage({
-        type: 'file.download', requestId: job.id, url: job.option.url,
-        mp3Kbps: job.option.mp3Kbps || null, title: (job.meta && job.meta.name) || '',
-      });
-      if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the download');
-    },
-    async record(job) {
-      await ensureOffscreen();
-      // Lowered only by the e2e tests; there is no setting for it.
-      const { debugLivePartLimits } = await chrome.storage.local.get('debugLivePartLimits');
-      const reply = await chrome.runtime.sendMessage({
-        type: 'rec.start',
-        requestId: job.id,
-        videoUrl: job.option.hlsVariantUrl || null,
-        audioUrl: job.option.hlsAudioUrl || null,
-        dashUrl: job.option.dashUrl || null,
-        dashVideo: job.option.dashVideo || null,
-        dashAudio: job.option.dashAudio || null,
-        container: job.option.container || null,
-        audioOnly: job.option.group === 'audio',
-        mp3Kbps: job.option.mp3Kbps || null,
-        title: (job.meta && job.meta.name) || '',
-        fromStart: Boolean((await getSettings()).liveFromStart),
-        limits: debugLivePartLimits || null,
-      });
-      if (!reply || !reply.ok) throw new Error((reply && reply.error) || 'offscreen did not start the recording');
-    },
-    async stop(jobId) {
-      await chrome.runtime.sendMessage({ type: 'rec.stop', requestId: jobId }).catch(() => {});
-    },
-    async cancel(jobId) {
-      await chrome.runtime.sendMessage({ type: 'hls.cancel', requestId: jobId }).catch(() => {});
-    },
-    revoke(blobUrl) {
-      chrome.runtime.sendMessage({ type: 'hls.revoke', blobUrl }).catch(() => {});
-    },
-  },
+  offscreen: createOffscreenAdapter({ ensureOffscreen, getSettings }),
   getSettings,
   onChange(job) {
     hub.jobChanged(job);
