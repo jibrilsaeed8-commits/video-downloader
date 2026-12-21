@@ -29,6 +29,7 @@ import { mpdSegments, mpdLiveSegments, splitRanges } from './mpd-parser.js';
 import { isFromServiceWorker } from './sender-check.js';
 import { readIntoBlob } from './blob-reader.js';
 import { outputFor } from './job-output.js';
+import { mp3Request, mp3Args, partLimits, recordingSource, jobTag } from './job-request.js';
 import { getFFmpeg, execAbortable, isLive, toBytes, removeFiles } from './ffmpeg-loader.js';
 import { grabFrame } from './thumbnail.js';
 import { withFfmpeg } from './ffmpeg-lock.js';
@@ -148,20 +149,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-/** `{kbps, title}` when the request asks for an MP3, else null. */
-function mp3Request(message) {
-  const kbps = Number(message.mp3Kbps);
-  if (![320, 192, 128].includes(kbps)) return null;
-  return { kbps, title: typeof message.title === 'string' ? message.title : '' };
-}
-
-/** ffmpeg arguments that encode the input's first audio track to MP3. */
-function mp3Args(mp3) {
-  const args = ['-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', mp3.kbps + 'k'];
-  if (mp3.title) args.push('-metadata', 'title=' + mp3.title);
-  return args;
-}
-
 /** Send conversion progress at most every FILE_PROGRESS_MS. */
 function ratioReporter(requestId) {
   let last = 0;
@@ -230,7 +217,7 @@ const MAX_CONVERT_BYTES = 1536 * 1024 * 1024;
 /** Encode a downloaded file's audio to MP3 in ffmpeg's virtual FS. */
 async function convertToMp3(ffmpeg, requestId, blob, signal, mp3) {
   sendProgress(requestId, { phase: 'muxing' });
-  const tag = 'f' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  const tag = jobTag('f', requestId);
   const inFile = tag + '_in';
   const outFile = tag + '_out.mp3';
   try {
@@ -278,7 +265,7 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
   const ffmpeg = await getFFmpeg();
   throwIfAborted(signal);
 
-  const tag = 'j' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  const tag = jobTag('j', requestId);
   const audioOnly = mode === 'audio';
   // HLS: playlist URLs. DASH: representation keys of one manifest.
   const video = dash ? dash.video : videoUrl;
@@ -395,15 +382,6 @@ async function dashTrackSegments(mpdUrl, mpdText, key, signal) {
 // rec.start — live recording
 // ============================================================
 
-/** Part limits from the service worker (lowered only by the e2e tests), else the defaults. */
-function partLimits(l) {
-  if (!l || typeof l !== 'object') return undefined;
-  const seconds = Number(l.seconds);
-  const bytes = Number(l.bytes);
-  if (!(seconds > 0) && !(bytes > 0)) return undefined;
-  return { seconds: seconds > 0 ? seconds : Infinity, bytes: bytes > 0 ? bytes : Infinity };
-}
-
 /** A live playlist request that takes longer than this is given up (and retried next round). */
 const PLAYLIST_DEADLINE_MS = 15_000;
 /** A live piece that takes longer than this is given up (counted as missed). */
@@ -416,24 +394,6 @@ function wakeableSleep(ms, wake) {
     const t = setTimeout(resolve, ms);
     if (wake) wake.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
   });
-}
-
-/**
- * What a rec.start message records: `{dash: false, video, audio}` (HLS
- * playlist URLs) or `{dash: true, url, video, audio}` (the manifest and its
- * quality keys). An MP3 recording takes one track only. Null when malformed.
- */
-function recordingSource(message) {
-  const str = (v) => (typeof v === 'string' && v ? v : null);
-  const one = Boolean(mp3Request(message));
-  if (str(message.dashUrl)) {
-    const v = str(message.dashVideo);
-    const a = str(message.dashAudio);
-    if (!v && !a) return null;
-    return { dash: true, url: message.dashUrl, video: v || a, audio: v && !one ? a : null };
-  }
-  if (!str(message.videoUrl)) return null;
-  return { dash: false, video: message.videoUrl, audio: one ? null : str(message.audioUrl) };
 }
 
 /** Fetch a live playlist or manifest as text, given up after PLAYLIST_DEADLINE_MS. */
@@ -511,7 +471,7 @@ function startRecording(requestId, src, { limits, mp3, audioOnly, container, fro
 async function joinLivePart(requestId, video, audio, n, signal, output, mp3) {
   const ffmpeg = await getFFmpeg();
   throwIfAborted(signal);
-  const tag = 'r' + requestId.replace(/[^a-z0-9]/gi, '').slice(0, 8) + '_' + n;
+  const tag = jobTag('r', requestId) + '_' + n;
   const dir = '/' + tag;
   const { file: out, type, adtsToAsc } = output(tag);
   const blobs = [{ name: 'v', data: video }];
