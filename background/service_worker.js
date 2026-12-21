@@ -12,23 +12,17 @@
  */
 
 import { ignoredCapture } from './media-utils.js';
-import { effectiveFilename } from './sources.js';
 import { contentScriptFiles } from './content-scripts.js';
-import { createQueue, usesOffscreen } from './downloads.js';
 import { createHub } from './ui-hub.js';
 import { saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
 import { createSettingsCache } from './settings-cache.js';
 import { createBadge } from './badge.js';
-import { createOffscreenClient, createOffscreenAdapter } from './offscreen-client.js';
+import { createOffscreenClient } from './offscreen-client.js';
 import { createPreviewFrames } from './preview-frames.js';
 import { createTabState } from './tab-state.js';
 import { createCaptureIntake, captureFromMessage } from './capture-intake.js';
-import { joinDownloadPath } from './filename-core.js';
+import { createDownloadController, jobHosts } from './download-controller.js';
 import { createRefererRules } from './referer.js';
-
-const POLL_MS = 1000;
-/** Every this many polls, ask the offscreen document which HLS jobs it still runs. */
-const HLS_CHECK_TICKS = 5;
 
 // =============================================================================
 // State (restored from storage.session on start)
@@ -79,14 +73,6 @@ const referers = createRefererRules(chrome.declarativeNetRequest, {
   isBusy: async (host) => (await queue.listActive()).some((job) => jobHosts(job).includes(host)),
 });
 
-/** Hosts a job fetches from (its file, playlists or manifest). */
-function jobHosts(job) {
-  const o = job.option || {};
-  return [o.url, o.hlsVariantUrl, o.hlsAudioUrl, o.dashUrl].filter(Boolean).map((u) => {
-    try { return new URL(u).hostname; } catch { return null; }
-  });
-}
-
 const intake = createCaptureIntake({ tabState, referers, onChange: tabChanged });
 const { addCapture, probe } = intake;
 
@@ -130,65 +116,22 @@ chrome.webNavigation.onHistoryStateUpdated.addListener(intake.handleHistoryState
 // =============================================================================
 
 // Read lazily: the queue is built below with this client's adapter.
-const { ensureOffscreen, maybeCloseOffscreen, checkHls } = createOffscreenClient({ getQueue: () => queue });
+const offscreenClient = createOffscreenClient({ getQueue: () => queue });
+const { ensureOffscreen, maybeCloseOffscreen, checkHls } = offscreenClient;
 
 // =============================================================================
 // Download queue
 // =============================================================================
 
-const queue = createQueue({
-  storage: session,
-  local: chrome.storage.local,
-  downloads: {
-    download: (o) => chrome.downloads.download(o),
-    search: (q) => chrome.downloads.search(q),
-    cancel: (id) => chrome.downloads.cancel(id),
-  },
-  notify(title, message, jobId, downloadId) {
-    if (downloadId != null) session.set({ [`notif:${jobId}`]: downloadId });
-    chrome.notifications.create(jobId, {
-      type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message,
-    });
-  },
-  offscreen: createOffscreenAdapter({ ensureOffscreen, getSettings }),
-  getSettings,
-  onChange(job) {
-    hub.jobChanged(job);
-    ensurePolling();
-    if (usesOffscreen(job) && ['done', 'failed', 'cancelled'].includes(job.state)) maybeCloseOffscreen();
-  },
+const downloads = createDownloadController({
+  session, getSettings, getTabState, offscreenClient, onJobChanged: (job) => hub.jobChanged(job),
 });
-
-let pollTimer = null;
-function ensurePolling() {
-  if (pollTimer) return;
-  let tick = 0;
-  pollTimer = setInterval(async () => {
-    const jobs = await queue.listActive();
-    if (jobs.length === 0) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-      return;
-    }
-    if (await queue.hasPollable()) queue.pollDirect();
-    if (++tick % HLS_CHECK_TICKS === 0 && jobs.some(usesOffscreen)) checkHls().catch(() => {});
-  }, POLL_MS);
-}
+const { queue, ensurePolling, startDownload } = downloads;
 
 chrome.downloads.onChanged.addListener((delta) => { ready.then(() => queue.handleDownloadChanged(delta)); });
 
-chrome.notifications.onClicked.addListener(async (jobId) => {
-  const key = `notif:${jobId}`;
-  let downloadId = (await session.get(key))[key];
-  if (downloadId == null) {
-    const entry = (await queue.getHistory()).find((h) => h.id === jobId);
-    downloadId = entry ? entry.downloadId : null;
-  }
-  if (downloadId != null) chrome.downloads.show(downloadId);
-  chrome.notifications.clear(jobId);
-  session.remove(key);
-});
-chrome.notifications.onClosed.addListener((jobId) => { session.remove(`notif:${jobId}`); });
+chrome.notifications.onClicked.addListener(downloads.handleNotificationClicked);
+chrome.notifications.onClosed.addListener(downloads.handleNotificationClosed);
 
 onSettingsChanged(() => {
   settingsCache.invalidate();
@@ -200,39 +143,6 @@ onSettingsChanged(() => {
 // =============================================================================
 // Popup requests
 // =============================================================================
-
-/** The MP3 option at the user's audio quality (else the first MP3). */
-function pickMp3Option(source, audioQuality) {
-  const mp3 = source.options.filter((o) => o.mp3Kbps);
-  return mp3.find((o) => String(o.mp3Kbps) === String(audioQuality)) || mp3[0] || null;
-}
-
-async function startDownload({ tabId, sourceId, optionId, mode, saveAs }) {
-  const { sources } = await getTabState(tabId);
-  const source = sources.find((s) => s.id === sourceId);
-  if (!source) throw new Error('This video is no longer on the page — refresh the list.');
-  if (source.locked) throw new Error('This video is locked by the site.');
-
-  const settings = await getSettings();
-  let option;
-  if (mode === 'audio') {
-    option = pickMp3Option(source, settings.audioQuality);
-    if (!option) throw new Error('This video has no sound to save as MP3.');
-  } else {
-    option = source.options.find((o) => o.id === optionId) || source.options.find((o) => o.id === source.defaultOption);
-    if (!option) throw new Error('No downloadable format.');
-  }
-  // An audio format picked in the list downloads as audio, from any button.
-  if (option.group === 'audio') mode = 'audio';
-
-  const job = await queue.enqueue({
-    sourceId, tabId, option, mode: mode === 'audio' ? 'audio' : 'av',
-    filename: joinDownloadPath(settings.folder, effectiveFilename(source, option, mode)),
-    saveAs: saveAs === true ? true : settings.saveAs,
-    meta: { name: source.customName || source.title, thumbnail: source.thumbnail || source.frame, site: source.site },
-  });
-  return { job };
-}
 
 async function forceDetect(tabId) {
   const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => []) || [];
