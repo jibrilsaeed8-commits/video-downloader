@@ -11,8 +11,8 @@ import { effectiveFilename } from './sources.js';
 import { joinDownloadPath } from './filename-core.js';
 
 const POLL_MS = 1000;
-/** Every this many polls, ask the offscreen document which HLS jobs it still runs. */
-const HLS_CHECK_TICKS = 5;
+/** Every this many polls, ask the offscreen document which jobs it still runs. */
+const OFFSCREEN_CHECK_TICKS = 5;
 
 /** Hosts a job fetches from (its file, playlists or manifest). */
 export function jobHosts(job) {
@@ -37,7 +37,7 @@ function pickMp3Option(source, audioQuality) {
  * @param {(job: object) => void} o.onJobChanged  tell open popups
  */
 export function createDownloadController({ session, getSettings, getTabState, offscreenClient, onJobChanged }) {
-  const { ensureOffscreen, maybeCloseOffscreen, checkHls } = offscreenClient;
+  const { ensureOffscreen, maybeCloseOffscreen, checkOffscreenJobs } = offscreenClient;
 
   const queue = createQueue({
     storage: session,
@@ -74,7 +74,7 @@ export function createDownloadController({ session, getSettings, getTabState, of
         return;
       }
       if (await queue.hasPollable()) queue.pollDirect();
-      if (++tick % HLS_CHECK_TICKS === 0 && jobs.some(usesOffscreen)) checkHls().catch(() => {});
+      if (++tick % OFFSCREEN_CHECK_TICKS === 0 && jobs.some(usesOffscreen)) checkOffscreenJobs().catch(() => {});
     }, POLL_MS);
   }
 

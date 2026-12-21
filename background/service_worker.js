@@ -3,7 +3,7 @@
  * and the popup connection.
  *
  *   captures (webRequest + content scripts)
- *     → per-tab captures (+ page meta, renames, hidden, HLS probe cache)
+ *     → per-tab captures (+ page meta, renames, hidden, HLS/DASH probe cache)
  *     → buildSources()  → cards        → ui-hub → popup
  *   popup requests → download queue (downloads.js) → chrome.downloads / offscreen
  *
@@ -64,12 +64,14 @@ const { requestFrames, forgetTried: forgetTriedFrames } = createPreviewFrames({
 });
 
 // Only tabs with an open popup get frames grabbed for their cards.
+async function getTabStateAndRequestFrames(tabId) {
+  const state = await getTabState(tabId);
+  requestFrames(tabId, state.sources);
+  return state;
+}
+
 const hub = createHub({
-  getTabState: async (tabId) => {
-    const state = await getTabState(tabId);
-    requestFrames(tabId, state.sources);
-    return state;
-  },
+  getTabState: getTabStateAndRequestFrames,
   listJobs: () => queue.listActive(),
 });
 
@@ -162,6 +164,6 @@ chrome.runtime.onConnect.addListener(router.onConnect);
 const ready = tabState.start();
 ready
   .then(() => queue.rehydrate())
-  .then(() => offscreenClient.checkHls())
+  .then(() => offscreenClient.checkOffscreenJobs())
   .catch((err) => console.warn('[vdl] rehydrate failed:', err))
   .finally(() => downloads.ensurePolling());

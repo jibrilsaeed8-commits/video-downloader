@@ -33,8 +33,11 @@ export function createTabState({ session, getSettings, onChange }) {
   const hiddenMap = new Map();
   /** Tabs where the user clicked "N hidden" (show everything). In memory only. */
   const revealTabs = new Set();
-  /** @type {Map<string, object>} playlist URL → HlsInfo */
-  const hlsInfo = new Map();
+  /**
+   * Probed HLS playlists and DASH manifests (stored under `hls:<url>` for both).
+   * @type {Map<string, object>} playlist or manifest URL → probe result
+   */
+  const probeInfo = new Map();
 
   /** Set by start(): the maps are restored. */
   let ready = null;
@@ -50,7 +53,7 @@ export function createTabState({ session, getSettings, onChange }) {
     const meta = getMeta(tabId);
     return buildSources(captureMap.get(tabId) || [], {
       settings: await getSettings(),
-      hls: Object.fromEntries(hlsInfo),
+      hls: Object.fromEntries(probeInfo),
       mainVideo: meta.mainVideo,
       pageTitle: meta.pageTitle,
       favicon: meta.favicon,
@@ -86,16 +89,16 @@ export function createTabState({ session, getSettings, onChange }) {
   // ---------------------------------------------------------------- probes
 
   function saveProbe(url, info) {
-    hlsInfo.set(url, info);
+    probeInfo.set(url, info);
     session.set({ [`hls:${url}`]: info });
   }
 
-  /** Drop cached HLS probes no tab's captures refer to (tokenized URLs pile up otherwise). */
-  function pruneHlsCache() {
+  /** Drop cached probes no tab's captures refer to (tokenized URLs pile up otherwise). */
+  function pruneProbeCache() {
     const used = new Set();
     for (const entries of captureMap.values()) for (const e of entries) used.add(e.url);
-    const stale = [...hlsInfo.keys()].filter((url) => !used.has(url));
-    for (const url of stale) hlsInfo.delete(url);
+    const stale = [...probeInfo.keys()].filter((url) => !used.has(url));
+    for (const url of stale) probeInfo.delete(url);
     if (stale.length) session.remove(stale.map((url) => `hls:${url}`));
   }
 
@@ -154,7 +157,7 @@ export function createTabState({ session, getSettings, onChange }) {
       session.remove([`captures:${tabId}`]);
     }
     session.remove([`meta:${tabId}`, `renames:${tabId}`, `hidden:${tabId}`]);
-    pruneHlsCache();
+    pruneProbeCache();
   }
 
   // ---------------------------------------------------------------- restore
@@ -165,7 +168,7 @@ export function createTabState({ session, getSettings, onChange }) {
     const touched = new Set();
     for (const [key, value] of Object.entries(all)) {
       const [prefix, rest] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
-      if (prefix === 'hls') { if (!hlsInfo.has(rest)) hlsInfo.set(rest, value); continue; }
+      if (prefix === 'hls') { if (!probeInfo.has(rest)) probeInfo.set(rest, value); continue; }
       const tabId = parseInt(rest, 10);
       if (isNaN(tabId)) continue;
       if (prefix === 'captures' && Array.isArray(value) && value.length) {
@@ -212,8 +215,8 @@ export function createTabState({ session, getSettings, onChange }) {
     persistCaptures,
     /** Every tab with a capture list. */
     tabIds: () => captureMap.keys(),
-    getProbe: (url) => hlsInfo.get(url),
-    hasProbe: (url) => hlsInfo.has(url),
+    getProbe: (url) => probeInfo.get(url),
+    hasProbe: (url) => probeInfo.has(url),
     saveProbe,
     rename,
     hideSource,

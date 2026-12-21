@@ -33,13 +33,13 @@ export function createOffscreenClient({ getQueue }) {
     return creatingOffscreen;
   }
 
-  /** Close the offscreen doc once no HLS job (incl. one saving its blob) remains. */
+  /** Close the offscreen doc once no offscreen job (incl. one saving its blob) remains. */
   function maybeCloseOffscreen() {
     if (offscreenCloseTimer) clearTimeout(offscreenCloseTimer);
     offscreenCloseTimer = setTimeout(async () => {
       offscreenCloseTimer = null;
       try {
-        // Inside the queue's chain: no HLS job can start between check and close.
+        // Inside the queue's chain: no offscreen job can start between check and close.
         await getQueue().exclusive(async (jobs) => {
           if (jobs.some(usesOffscreen)) return;
           if (await offscreenHost.has()) await offscreenHost.close();
@@ -48,14 +48,14 @@ export function createOffscreenClient({ getQueue }) {
     }, OFFSCREEN_GRACE_MS);
   }
 
-  let hlsMissedOnce = new Set();
+  let missedOnce = new Set();
 
   /**
-   * Fail busy HLS jobs the offscreen document lost (crash, closed). A job must
+   * Fail busy offscreen jobs the offscreen document lost (crash, closed). A job must
    * be missing on two checks in a row: one that just ended may be missing for a
    * moment while its hls.finished message is still on the way.
    */
-  async function checkHls() {
+  async function checkOffscreenJobs() {
     let active = [];
     if (await offscreenHost.has().catch(() => false)) {
       const reply = await chrome.runtime.sendMessage({ type: 'hls.status' }).catch(() => null);
@@ -64,12 +64,12 @@ export function createOffscreenClient({ getQueue }) {
     }
     const missing = (await getQueue().listActive())
       .filter((j) => usesOffscreen(j) && !active.includes(j.id)).map((j) => j.id);
-    const firstMiss = missing.filter((id) => !hlsMissedOnce.has(id));
-    hlsMissedOnce = new Set(missing);
+    const firstMiss = missing.filter((id) => !missedOnce.has(id));
+    missedOnce = new Set(missing);
     await getQueue().reconcileHls([...active, ...firstMiss]);
   }
 
-  return { ensureOffscreen, maybeCloseOffscreen, checkHls };
+  return { ensureOffscreen, maybeCloseOffscreen, checkOffscreenJobs };
 }
 
 /**
