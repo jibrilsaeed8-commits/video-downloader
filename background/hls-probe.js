@@ -7,7 +7,7 @@ import { parseM3U8 } from '../offscreen/m3u8-parser.js';
 import { movieInfo } from '../offscreen/mov-head.js';
 
 /** A probe gives up on a server that doesn't answer in this long. */
-export const PROBE_TIMEOUT_MS = 20000;
+export const PROBE_TIMEOUT_MS = 20_000;
 /** An init segment with no byte range is read from its start, this far. */
 const INIT_PROBE_BYTES = 64 * 1024;
 /** Never read more of an init than this, even if the server ignores Range. */

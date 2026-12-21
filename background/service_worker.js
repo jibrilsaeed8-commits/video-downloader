@@ -40,6 +40,8 @@ const BADGE_COLOR_AMBER = '#d97706';
 const FIFO_CAP = 200;
 const PERSIST_MS = 100;
 const BADGE_MS = 150;
+/** Longest custom name a user can give a source. */
+const MAX_CUSTOM_NAME = 150;
 const POLL_MS = 1000;
 /** Every this many polls, ask the offscreen document which HLS jobs it still runs. */
 const HLS_CHECK_TICKS = 5;
@@ -306,7 +308,6 @@ function mergeMainVideo(prev, next) {
   return (next.area || 0) >= (prev.area || 0) ? next : prev;
 }
 
-/** Forget everything about a tab's page. Never touches download jobs. */
 /** Drop cached HLS probes no tab's captures refer to (tokenized URLs pile up otherwise). */
 function pruneHlsCache() {
   const used = new Set();
@@ -316,17 +317,31 @@ function pruneHlsCache() {
   if (stale.length) session.remove(stale.map((url) => `hls:${url}`));
 }
 
-function clearTab(tabId) {
-  captureMap.set(tabId, []);
+/**
+ * Forget everything about a tab's page. Never touches download jobs.
+ * With keepEmptyCaptures the tab stays known, with an empty capture list (a
+ * navigation); without it the tab is gone (closed).
+ */
+function forgetTab(tabId, { keepEmptyCaptures }) {
+  if (keepEmptyCaptures) captureMap.set(tabId, []);
+  else captureMap.delete(tabId);
   pageMetaMap.delete(tabId);
   renameMap.delete(tabId);
   hiddenMap.delete(tabId);
   revealTabs.delete(tabId);
-  if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
-  session.set({ [`captures:${tabId}`]: [] });
+  if (keepEmptyCaptures) {
+    if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
+    session.set({ [`captures:${tabId}`]: [] });
+  } else {
+    session.remove([`captures:${tabId}`]);
+  }
   session.remove([`meta:${tabId}`, `renames:${tabId}`, `hidden:${tabId}`]);
-  frameTried.clear(); // reloaded pages get their frames again
   pruneHlsCache();
+}
+
+function clearTab(tabId) {
+  forgetTab(tabId, { keepEmptyCaptures: true });
+  frameTried.clear(); // reloaded pages get their frames again
   tabChanged(tabId);
 }
 
@@ -375,13 +390,7 @@ chrome.webRequest.onResponseStarted.addListener(
 // These wait for `ready`: an event that wakes the worker must not be undone
 // by restore() merging the previous page's stored captures back in.
 chrome.tabs.onRemoved.addListener((tabId) => ready.then(() => {
-  captureMap.delete(tabId);
-  pageMetaMap.delete(tabId);
-  renameMap.delete(tabId);
-  hiddenMap.delete(tabId);
-  revealTabs.delete(tabId);
-  session.remove([`captures:${tabId}`, `meta:${tabId}`, `renames:${tabId}`, `hidden:${tabId}`]);
-  pruneHlsCache();
+  forgetTab(tabId, { keepEmptyCaptures: false });
 }));
 
 chrome.webNavigation.onCommitted.addListener((d) => {
@@ -663,7 +672,7 @@ const HANDLERS = {
   async stop(m) { await queue.stop(m.jobId); return {}; },
   async rename(m) {
     const r = { ...(renameMap.get(m.tabId) || {}) };
-    const name = typeof m.name === 'string' ? m.name.trim().slice(0, 150) : '';
+    const name = typeof m.name === 'string' ? m.name.trim().slice(0, MAX_CUSTOM_NAME) : '';
     if (name) r[m.sourceId] = name; else delete r[m.sourceId];
     renameMap.set(m.tabId, r);
     session.set({ [`renames:${m.tabId}`]: r });

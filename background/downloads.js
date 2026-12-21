@@ -10,6 +10,8 @@
  * All chrome APIs come in through `deps`, so the queue is unit-testable.
  */
 
+import { DEFAULT_SETTINGS, MAX_CONCURRENT_MIN, MAX_CONCURRENT_MAX } from './settings.js';
+
 export const HISTORY_CAP = 200;
 const JOB_PREFIX = 'job:';
 /** States in which the offscreen document or the browser is working on a job. */
@@ -160,7 +162,7 @@ export function createQueue(deps) {
   /** The next queued job that fits a free slot (one ffmpeg job at a time), from fresh storage. */
   async function pickNext() {
     const settings = await deps.getSettings();
-    const max = Math.max(1, Math.min(6, settings.maxConcurrent || 3));
+    const max = Math.max(MAX_CONCURRENT_MIN, Math.min(MAX_CONCURRENT_MAX, settings.maxConcurrent || DEFAULT_SETTINGS.maxConcurrent));
     const jobs = await allJobs();
     if (jobs.filter(takesSlot).length >= max) return null;
     const ffmpegBusy = jobs.some((j) => usesFfmpeg(j) && BUSY.has(j.state));
