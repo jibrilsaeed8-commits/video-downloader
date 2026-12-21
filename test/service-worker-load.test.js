@@ -2,9 +2,9 @@
 // wiring that only exists in the worker: which listeners it adds while the
 // module first evaluates (MV3 drops events for listeners added later), and
 // that each kind of message still reaches the right part of the worker.
-import { test, before } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installChromeStub } from './helpers/chrome-stub-sw.js';
+import { stub, atLoad } from './helpers/chrome-stub-sw-load.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -21,21 +21,6 @@ const EXPECTED_AT_LOAD = [
   'runtime.onMessage',
   'runtime.onConnect',
 ];
-
-let stub;
-let atLoad;
-
-before(async () => {
-  stub = installChromeStub();
-  // A tab the worker knew before it was stopped: restore() brings it back.
-  stub.chrome.storage.session.data['captures:3'] = [{
-    id: 'restored', url: 'https://cdn.example.com/old.mp4', kind: 'progressive', contentType: 'video/mp4',
-    contentLength: null, foundAt: 1, pageUrl: null, pageTitle: null, source: 'network', extractor: false,
-    thumbnail: 'https://cdn.example.com/old.jpg',
-  }];
-  await import('../background/service_worker.js');
-  atLoad = stub.registrations.map((r) => r.event);
-});
 
 async function until(check, what) {
   for (let i = 0; i < 100; i++) {
