@@ -1,6 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fetchBytes, downloadSegments } from '../offscreen/hls-downloader.js';
+import { sleep } from './helpers/async.js';
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -95,7 +96,7 @@ test('fetchBytes gives up on a request that stalls, and retries it', async () =>
 test('fetchBytes: a body that keeps arriving is never cut off, however long it takes', async () => {
   globalThis.fetch = async () => new Response(new ReadableStream({
     async start(ctrl) {
-      for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 20)); ctrl.enqueue(new Uint8Array([65 + i])); }
+      for (let i = 0; i < 6; i++) { await sleep(20); ctrl.enqueue(new Uint8Array([65 + i])); }
       ctrl.close();
     },
   }));

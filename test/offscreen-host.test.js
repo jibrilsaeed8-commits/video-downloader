@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOffscreenHost, OFFSCREEN_PATH } from '../background/offscreen-host.js';
+import { sleep } from './helpers/async.js';
 
 const getURL = (p) => 'moz-extension://uuid/' + p;
 
@@ -93,7 +94,7 @@ test('without chrome.offscreen: open is not done until the iframe has loaded', a
   const host = createOffscreenHost({ document: doc, getURL });
   let done = false;
   const p = host.open().then(() => { done = true; });
-  await new Promise((r) => setTimeout(r, 10));
+  await sleep(10);
   assert.equal(done, false);
   doc.frames[0].listeners.load();
   await p;

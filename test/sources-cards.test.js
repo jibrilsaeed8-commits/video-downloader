@@ -1,0 +1,247 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSources, cleanTitle, pickDefault, sortSources, isJunk, effectiveFilename } from '../background/sources.js';
+import { S, cap, ctx, notMp3, yt, MASTER, masterInfo, qMaster } from './helpers/sources-fixture.js';
+
+test('groups extractor formats by videoId', () => {
+  const { sources } = buildSources([
+    yt({ url: 'https://g/1', group: 'av', height: 360, width: 640, container: 'MP4' }),
+    yt({ url: 'https://g/2', group: 'video', height: 1080, width: 1920, container: 'MP4' }),
+    yt({ url: 'https://g/3', group: 'audio', bitrateKbps: 128, container: 'M4A' }),
+  ], ctx());
+  assert.equal(sources.length, 1);
+  const s = sources[0];
+  assert.equal(s.kind, 'fmt');
+  assert.equal(s.title, 'My Video');
+  const own = s.options.filter(notMp3);
+  assert.equal(own.length, 3);
+  assert.deepEqual(own.map((o) => o.group).sort(), ['audio', 'av', 'video']);
+  assert.equal(s.locked, null);
+});
+
+test('mixed ciphered and clear', () => {
+  const { sources } = buildSources([
+    yt({ url: 'https://g/a', group: 'av', height: 360 }),
+    yt({ url: 'https://g/b', group: 'audio', bitrateKbps: 128 }),
+    yt({ url: 'youtube://ciphered/v1/1', ciphered: true }),
+    yt({ url: 'youtube://ciphered/v1/2', ciphered: true }),
+    yt({ url: 'youtube://ciphered/v1/3', ciphered: true }),
+  ], ctx());
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].locked, null);
+  assert.equal(sources[0].options.filter(notMp3).length, 2);
+});
+
+test('all ciphered → locked', () => {
+  const { sources } = buildSources([
+    yt({ url: 'youtube://ciphered/v1/1', ciphered: true }),
+    yt({ url: 'youtube://ciphered/v1/2', ciphered: true }),
+  ], ctx());
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].locked.reason, 'ciphered');
+  assert.equal(sources[0].options.length, 0);
+  assert.equal(sources[0].defaultOption, null);
+});
+
+test('master with variants and separate audio', () => {
+  const { sources } = buildSources([cap({ url: MASTER, kind: 'hls' })], ctx({ hls: { [MASTER]: masterInfo } }));
+  assert.equal(sources.length, 1);
+  const s = sources[0];
+  assert.equal(s.kind, 'hls');
+  const av = s.options.filter((o) => o.group === 'av');
+  assert.equal(av.length, 2);
+  assert.ok(av.every((o) => o.hlsAudioUrl === 'https://cdn.test/aud.m3u8'));
+  assert.equal(s.options.filter((o) => o.group === 'audio' && notMp3(o)).length, 1);
+  assert.equal(s.options.find((o) => o.id === s.defaultOption).height, 1080);
+});
+
+test('size estimate from bandwidth × duration', () => {
+  const { sources } = buildSources([cap({ url: MASTER, kind: 'hls' })], ctx({ hls: { [MASTER]: masterInfo } }));
+  const o720 = sources[0].options.find((o) => o.height === 720);
+  assert.equal(o720.sizeBytes, 50_000_000);
+  assert.equal(o720.sizeIsEstimate, true);
+});
+
+test('folds media playlist into later master', () => {
+  const media = cap({ url: 'https://cdn.test/720.m3u8', kind: 'hls' });
+  const master = cap({ url: MASTER, kind: 'hls' });
+  const mediaInfo = { ok: true, kind: 'media', duration: 100, encrypted: false, live: false, segments: 50 };
+  const before = buildSources([media], ctx({ hls: { [media.url]: mediaInfo } }));
+  assert.equal(before.sources.length, 1);
+  const after = buildSources([media, master], ctx({ hls: { [media.url]: mediaInfo, [MASTER]: masterInfo } }));
+  assert.equal(after.sources.length, 1);
+  assert.equal(after.sources[0].options.filter(notMp3).length, 3);
+});
+
+test('encrypted hls locked; live hls not', () => {
+  const a = 'https://x.test/enc.m3u8', b = 'https://x.test/live.m3u8';
+  const { sources } = buildSources([cap({ url: a, kind: 'hls' }), cap({ url: b, kind: 'hls' })], ctx({
+    hls: {
+      [a]: { ok: true, kind: 'media', duration: 300, encrypted: true, live: false, segments: 50 },
+      [b]: { ok: true, kind: 'media', duration: 300, encrypted: false, live: true, segments: 5 },
+    },
+  }));
+  const reasons = sources.map((s) => s.locked && s.locked.reason);
+  assert.deepEqual(reasons.sort(), ['encrypted-hls', null]); // live HLS is recordable now
+});
+
+test('dedups dom and network file', () => {
+  const { sources } = buildSources([
+    cap({ url: 'https://v.test/clip.mp4?range=0-100', source: 'network', contentLength: 5_000_000 }),
+    cap({ url: 'https://v.test/clip.mp4', source: 'dom' }),
+  ], ctx());
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].kind, 'file');
+  assert.equal(sources[0].options[0].sizeBytes, 5_000_000);
+});
+
+test('junk filter hides short and tiny, spares extractor and main video', () => {
+  const caps = [
+    cap({ url: 'https://v.test/short.mp4', duration: 5, contentLength: 9_000_000 }),
+    cap({ url: 'https://v.test/tiny.mp4', contentLength: 300_000 }),
+    cap({ url: 'https://v.test/main.mp4', duration: 15, contentLength: 9_000_000 }),
+    yt({ url: 'https://g/short', group: 'av', height: 360, duration: 15 }),
+  ];
+  const r = buildSources(caps, ctx({ mainVideo: { src: null, duration: 14 } }));
+  assert.equal(r.hiddenCount, 2);
+  assert.deepEqual(r.sources.map((s) => s.kind).sort(), ['file', 'fmt']);
+  const off = buildSources(caps, ctx({ settings: { ...S, hideJunk: false }, mainVideo: { src: null, duration: 14 } }));
+  assert.equal(off.hiddenCount, 0);
+  assert.equal(off.sources.length, 4);
+});
+
+test('failed probe is junk; unprobed hls is not', () => {
+  const a = 'https://x.test/a.m3u8', b = 'https://x.test/b.m3u8';
+  const r = buildSources([cap({ url: a, kind: 'hls' }), cap({ url: b, kind: 'hls' })], ctx({ hls: { [a]: { ok: false } } }));
+  assert.equal(r.hiddenCount, 1);
+  assert.equal(r.sources.length, 1);
+  assert.equal(r.sources[0].probing, true);
+});
+
+test('user-hidden sources are excluded and counted; reveal shows junk, never user-hidden ones', () => {
+  const caps = [cap({ url: 'https://v.test/a.mp4', contentLength: 9e6 }), cap({ url: 'https://v.test/b.mp4', contentLength: 9e6 })];
+  const all = buildSources(caps, ctx());
+  const hid = new Set([all.sources[0].id]);
+  const r = buildSources(caps, ctx({ hidden: hid }));
+  assert.equal(r.sources.length, 1);
+  assert.equal(r.hiddenCount, 1);
+  const revealed = buildSources(caps, ctx({ hidden: hid, reveal: true }));
+  assert.equal(revealed.sources.length, 1, 'a card hidden after "N hidden" was clicked must still go away');
+  assert.equal(revealed.hiddenCount, 1);
+});
+
+test('source ids are stable across calls', () => {
+  const caps = [cap({ url: 'https://v.test/a.mp4', contentLength: 9e6 })];
+  assert.equal(buildSources(caps, ctx()).sources[0].id, buildSources(caps, ctx()).sources[0].id);
+});
+
+test('cleanTitle', () => {
+  assert.equal(cleanTitle('(6354) I Built X - YouTube'), 'I Built X');
+  assert.equal(cleanTitle('Clip | Vimeo'), 'Clip');
+  assert.equal(cleanTitle('Clip on Vimeo'), 'Clip');
+  assert.equal(cleanTitle('日本語のビデオ 🎬'), '日本語のビデオ 🎬');
+  assert.equal(cleanTitle('  spaced  '), 'spaced');
+});
+
+test('cleanTitle: X / Twitter posts become "author - text", without links', () => {
+  assert.equal(cleanTitle('SoulFood66 on X: "DEADLY SHOOTING AT MILWAUKEE (Full footage) https://t.co/AbCdEf1234" / X'),
+    'SoulFood66 - DEADLY SHOOTING AT MILWAUKEE (Full footage)');
+  assert.equal(cleanTitle('(3) Takeshi Kovacs on X: "Wczoraj, podczas modłów…" / X'), 'Takeshi Kovacs - Wczoraj, podczas modłów…');
+  assert.equal(cleanTitle('Someone on Twitter: “Look at this https://t.co/x1”'), 'Someone - Look at this');
+  assert.equal(cleanTitle('Name on X: "only a link https://t.co/abc"'), 'Name - only a link');
+  assert.equal(cleanTitle('Watch https://example.com/x now'), 'Watch now');
+  assert.equal(cleanTitle('Home / X'), 'Home');
+  assert.equal(cleanTitle('Tic on X and Y'), 'Tic on X and Y');
+});
+
+test('pickDefault', () => {
+  const o = (id, group, height, extra = {}) => ({ id, group, height, ...extra });
+  assert.equal(pickDefault([o('a', 'av', 360), o('b', 'av', 720), o('c', 'av', 1440)], '1080'), 'b');
+  assert.equal(pickDefault([o('a', 'av', 720), o('b', 'av', 1080)], '480'), 'a');
+  assert.equal(pickDefault([o('a', 'av', 360), o('b', 'av', 720), o('c', 'av', 1440)], 'highest'), 'c');
+  assert.equal(pickDefault([o('a', 'video', 1080), o('b', 'video', 480)], '1080'), 'a');
+  assert.equal(pickDefault([o('a', 'video', 2160), o('b', 'av', 360)], 'highest'), 'b');
+  assert.equal(pickDefault([], '1080'), null);
+});
+
+test('noSound set when only silent video formats exist', () => {
+  const { sources } = buildSources([
+    yt({ url: 'https://g/v1', group: 'video', height: 1080 }),
+    yt({ url: 'https://g/v2', group: 'video', height: 480 }),
+  ], ctx());
+  assert.equal(sources[0].noSound, true);
+  assert.equal(sources[0].options.find((x) => x.id === sources[0].defaultOption).height, 1080);
+});
+
+test('sortSources smart, newest, oldest', () => {
+  const mk = (id, kind, duration, size, foundAt) => ({
+    id, kind, duration, foundAt, defaultOption: 'o', options: [{ id: 'o', sizeBytes: size }],
+  });
+  const list = [mk('short', 'file', 30, 1e6, 3), mk('long', 'file', 600, 1e6, 1), mk('f', 'fmt', 10, 1, 2), mk('big', 'file', null, 9e9, 4)];
+  assert.deepEqual(sortSources(list, 'smart', { duration: 598 }).map((s) => s.id), ['f', 'long', 'short', 'big']);
+  assert.deepEqual(sortSources(list, 'newest', null).map((s) => s.id), ['big', 'short', 'f', 'long']);
+  assert.deepEqual(sortSources(list, 'oldest', null).map((s) => s.id), ['long', 'f', 'short', 'big']);
+});
+
+test('isJunk exemptions', () => {
+  assert.equal(isJunk({ kind: 'fmt', duration: 3, options: [] }, null), false);
+  assert.equal(isJunk({ kind: 'file', duration: 3, locked: { reason: 'live' }, options: [] }, null), false);
+  assert.equal(isJunk({ kind: 'file', duration: 3, options: [{ url: 'u' }] }, { src: 'u' }), false);
+  assert.equal(isJunk({ kind: 'file', duration: 3, options: [{ url: 'u' }] }, null), true);
+});
+
+test('effectiveFilename', () => {
+  const src = { kind: 'file', title: 'Cool Talk', customName: null };
+  const opt = { container: 'MP4' };
+  assert.equal(effectiveFilename(src, opt, 'av'), 'Cool Talk.mp4');
+  assert.equal(effectiveFilename({ ...src, customName: '' }, opt, 'av'), 'Cool Talk.mp4');
+  assert.equal(effectiveFilename({ ...src, customName: 'a/b:c' }, opt, 'av'), 'a_b_c.mp4');
+  assert.equal(effectiveFilename({ ...src, customName: 'clip.mp4' }, opt, 'av'), 'clip.mp4');
+  assert.equal(effectiveFilename(src, opt, 'audio'), 'Cool Talk.m4a');
+  assert.equal(effectiveFilename({ kind: 'hls', title: 'S' }, { container: 'TS' }, 'av'), 'S.mp4');
+  assert.equal(effectiveFilename({ kind: 'fmt', title: 'W' }, { container: 'WEBM' }, 'av'), 'W.webm');
+});
+
+test('effectiveFilename: audio keeps a WEBM container as .webm', async () => {
+  const { effectiveFilename } = await import('../background/sources.js');
+  const src = { kind: 'fmt', title: 'Song', customName: null };
+  assert.equal(effectiveFilename(src, { container: 'WEBM', group: 'audio' }, 'audio'), 'Song.webm');
+  assert.equal(effectiveFilename(src, { container: 'M4A', group: 'audio' }, 'audio'), 'Song.m4a');
+  assert.equal(effectiveFilename({ kind: 'hls', title: 'S' }, { container: 'MP4' }, 'audio'), 'S.m4a');
+});
+
+// Sites that publish one master per quality (one variant each): one card.
+test('one-quality masters of the same video merge into one card', () => {
+  const urls = ['240', '720', '1080'].map((q) => `https://cdn.test/${q}/master.m3u8`);
+  const hls = {
+    [urls[0]]: qMaster('240', 240, 1_000_000),
+    [urls[1]]: qMaster('720', 720, 4_000_000, 840.4),
+    [urls[2]]: qMaster('1080', 1080, 8_000_000, 839.8),
+  };
+  const caps = urls.map((url) => cap({ url, kind: 'hls' }));
+  const { sources } = buildSources(caps, ctx({ hls }));
+  assert.equal(sources.length, 1);
+  assert.deepEqual(sources[0].options.filter(notMp3).map((o) => o.height).sort((a, b) => a - b), [240, 720, 1080]);
+  assert.equal(sources[0].options.find((o) => o.id === sources[0].defaultOption).height, 1080);
+  assert.equal(sources[0].urls.length, 3);
+  // Same id whatever order the probes land in (renames/hidden key on it).
+  const again = buildSources(caps, ctx({ hls: { [urls[2]]: hls[urls[2]], [urls[0]]: hls[urls[0]], [urls[1]]: hls[urls[1]] } }));
+  assert.equal(again.sources[0].id, sources[0].id);
+});
+
+test('hls streams of different lengths stay separate cards', () => {
+  const a = 'https://cdn.test/a/master.m3u8';
+  const b = 'https://cdn.test/b/master.m3u8';
+  const { sources } = buildSources([cap({ url: a, kind: 'hls' }), cap({ url: b, kind: 'hls' })],
+    ctx({ hls: { [a]: qMaster('a', 720, 4_000_000, 840), [b]: qMaster('b', 720, 4_000_000, 300) } }));
+  assert.equal(sources.length, 2);
+});
+
+test('an unprobed or failed hls is not merged into a probed one', () => {
+  const a = 'https://cdn.test/a/master.m3u8';
+  const b = 'https://cdn.test/b/master.m3u8';
+  const { sources } = buildSources([cap({ url: a, kind: 'hls' }), cap({ url: b, kind: 'hls' })],
+    ctx({ hls: { [a]: qMaster('a', 720, 4_000_000) } }));
+  assert.equal(sources.length, 2);
+  assert.ok(sources.some((s) => s.probing));
+});

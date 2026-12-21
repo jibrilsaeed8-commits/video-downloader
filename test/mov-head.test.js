@@ -2,24 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { topBoxes, indexAfterMedia, moovIn, playableHead, movieInfo } from '../offscreen/mov-head.js';
 
-/** One box: 4-byte size, 4-byte type, body. `large` writes a 64-bit size. */
-function box(type, body, large = false) {
-  const head = large ? 16 : 8;
-  const out = new Uint8Array(head + body.length);
-  const dv = new DataView(out.buffer);
-  if (large) { dv.setUint32(0, 1); dv.setBigUint64(8, BigInt(out.length)); }
-  else dv.setUint32(0, out.length);
-  out.set(new TextEncoder().encode(type), 4);
-  out.set(body, head);
-  return out;
-}
-const join = (...parts) => {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
-};
-const filled = (n, v) => new Uint8Array(n).fill(v);
+import { box, join, filled, mvhd, trak } from './helpers/mp4.js';
 
 const ftyp = box('ftyp', filled(12, 1));
 const wide = box('wide', new Uint8Array(0));
@@ -82,32 +65,6 @@ test('playableHead patches a 64-bit media box size', () => {
 });
 
 // --- movieInfo: duration and video size from the index (moov) ---
-
-/** mvhd: version 0 (32-bit times) or 1 (64-bit). */
-function mvhd(timescale, duration, version = 0) {
-  const body = new Uint8Array(version ? 108 : 96);
-  const dv = new DataView(body.buffer);
-  dv.setUint8(0, version);
-  if (version) { dv.setUint32(20, timescale); dv.setBigUint64(24, BigInt(duration)); }
-  else { dv.setUint32(12, timescale); dv.setUint32(16, duration); }
-  return box('mvhd', body);
-}
-/** tkhd with width and height as 16.16 fixed point. */
-function tkhd(width, height, version = 0) {
-  const body = new Uint8Array(version ? 96 : 84);
-  const dv = new DataView(body.buffer);
-  dv.setUint8(0, version);
-  const at = version ? 88 : 76;
-  dv.setUint32(at, width * 65536);
-  dv.setUint32(at + 4, height * 65536);
-  return box('tkhd', body);
-}
-function hdlr(kind) {
-  const body = new Uint8Array(24);
-  body.set(new TextEncoder().encode(kind), 8);
-  return box('hdlr', body);
-}
-const trak = (kind, w, h, version = 0) => box('trak', join(tkhd(w, h, version), box('mdia', hdlr(kind))));
 
 test('movieInfo reads the duration and the video track size', () => {
   const index = box('moov', join(mvhd(600, 15000), trak('soun', 0, 0), trak('vide', 320, 180)));
