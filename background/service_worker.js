@@ -31,16 +31,14 @@ import { createQueue, usesOffscreen } from './downloads.js';
 import { createHub } from './ui-hub.js';
 import { saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
 import { createSettingsCache } from './settings-cache.js';
+import { createBadge } from './badge.js';
 import { joinDownloadPath } from './filename-core.js';
 import { createRefererRules } from './referer.js';
 import { createOffscreenHost } from './offscreen-host.js';
 import { checkFile } from './file-check.js';
 
-const BADGE_COLOR = '#2563eb';
-const BADGE_COLOR_AMBER = '#d97706';
 const FIFO_CAP = 200;
 const PERSIST_MS = 100;
-const BADGE_MS = 150;
 /** Longest custom name a user can give a source. */
 const MAX_CUSTOM_NAME = 150;
 const POLL_MS = 1000;
@@ -150,20 +148,11 @@ async function grabFrameFor(tabId, target, key) {
   tabChanged(tabId);
 }
 
-const badgeTimers = new Map();
+const badge = createBadge({ getTabState });
 /** Something about a tab's cards changed: refresh open popups and the badge. */
 function tabChanged(tabId) {
   hub.tabChanged(tabId);
-  if (badgeTimers.has(tabId)) clearTimeout(badgeTimers.get(tabId));
-  badgeTimers.set(tabId, setTimeout(async () => {
-    badgeTimers.delete(tabId);
-    try {
-      const { sources } = await getTabState(tabId);
-      const allLocked = sources.length > 0 && sources.every((s) => s.locked);
-      await chrome.action.setBadgeText({ tabId, text: sources.length ? String(sources.length) : '' });
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: allLocked ? BADGE_COLOR_AMBER : BADGE_COLOR });
-    } catch { /* tab gone */ }
-  }, BADGE_MS));
+  badge.refresh(tabId);
 }
 
 // =============================================================================
