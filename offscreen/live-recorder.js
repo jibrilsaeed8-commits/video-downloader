@@ -10,12 +10,10 @@
  *
  * All I/O comes in as functions so the loop runs in node tests.
  */
-'use strict';
-
 import { takeNew, partFull, audioCutCount, refreshDelayMs, PART_SECONDS, PART_BYTES } from './live-track.js';
 
 /** No new video piece for this long ends the recording. */
-export const IDLE_MS = 60_000;
+const IDLE_MS = 60_000;
 /** Progress at most this often. */
 const PROGRESS_MS = 1000;
 

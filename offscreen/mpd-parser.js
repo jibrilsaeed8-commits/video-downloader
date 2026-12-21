@@ -377,7 +377,7 @@ function rangeOf(s) {
  * Most pieces one quality may list (about 55 hours of 1 s pieces). A broken or
  * hostile manifest can ask for billions: refuse it rather than run out of memory.
  */
-export const MAX_PIECES = 200000;
+const MAX_PIECES = 200000;
 
 function tooManyPieces() {
   return new Error('This DASH quality lists too many pieces');

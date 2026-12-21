@@ -27,7 +27,7 @@ const INDEX_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
 
 /** Seek a little in, past black intro frames, but stay inside the fetched part. */
-export function frameTime(duration) {
+function frameTime(duration) {
   if (!Number.isFinite(duration) || duration <= 0) return 0;
   return Math.min(1, duration / 10);
 }

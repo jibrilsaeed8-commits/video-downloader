@@ -7,8 +7,6 @@
  * they go (memory, ffmpeg FS…). Nothing here keeps a copy.
  */
 
-'use strict';
-
 import { parseM3U8 } from './m3u8-parser.js';
 
 /** HTTP statuses worth retrying; other 4xx fail immediately. */
@@ -45,7 +43,7 @@ export function isAbort(err) {
 }
 
 /** A request that gets no answer and no data for this long is given up and retried. */
-export const STALL_MS = 30000;
+const STALL_MS = 30000;
 
 class StallError extends Error {
   constructor(what) { super(what + ' stalled: no data for a while'); }

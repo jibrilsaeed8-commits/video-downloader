@@ -5,8 +5,6 @@
  * before this module runs, which sets window.FFmpegWASM.
  */
 
-'use strict';
-
 /** @type {import('@ffmpeg/ffmpeg').FFmpeg | null} */
 let _instance = null;
 
@@ -63,7 +61,7 @@ export async function getFFmpeg() {
  * Kill the ffmpeg worker (stops a running exec immediately). The next
  * getFFmpeg() call loads a fresh instance.
  */
-export function terminateFFmpeg() {
+function terminateFFmpeg() {
   const inst = _instance;
   _instance = null;
   if (inst) {

@@ -3,8 +3,6 @@
  * pieces of a refreshed playlist are new, when a part is full, where the
  * audio track cuts, and how often to refresh. No I/O here.
  */
-'use strict';
-
 /** A part is saved after this much media… */
 export const PART_SECONDS = 1800;
 /** …or once its pieces reach this many bytes, whichever comes first. */

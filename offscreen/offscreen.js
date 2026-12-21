@@ -2,7 +2,6 @@
  * offscreen.js — ES module entry point for the offscreen document.
  *
  * Handles messages from the service worker:
- *   hls.probe      — fetch + parse playlist, return kind/variants/encrypted
  *   hls.download   — start a job (HLS, or DASH when dashUrl is set); replies at once with {ok, started}. The
  *                    result arrives later as a separate `hls.finished` message
  *                    so no long-lived reply channel depends on the SW staying
@@ -22,8 +21,6 @@
  *   rec.progress   — {requestId, seconds, bytes, part}
  *   rec.part       — {requestId, part, blobUrl, sizeBytes, last} for each saved part
  */
-
-'use strict';
 
 import { parseM3U8 } from './m3u8-parser.js';
 import { fetchMediaPlaylist, downloadSegments, isAbort, fetchBytes } from './hls-downloader.js';
@@ -47,13 +44,6 @@ const SW_URL = [chrome.runtime.getURL('background/service_worker.js'), chrome.ru
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!isFromServiceWorker(sender, SW_URL, chrome.runtime.id)) return false;
   const { type } = message;
-
-  if (type === 'hls.probe') {
-    handleProbe(message.url)
-      .then((result) => sendResponse({ ok: true, ...result }))
-      .catch((err) => sendResponse({ ok: false, error: err.message }));
-    return true; // async
-  }
 
   if (type === 'hls.download') {
     const { requestId, mediaPlaylistUrl, audioPlaylistUrl, concurrency } = message;
@@ -263,32 +253,6 @@ async function convertToMp3(ffmpeg, requestId, blob, signal, mp3) {
       try { await ffmpeg.deleteFile(outFile); } catch { /* not created */ }
     }
   }
-}
-
-// ============================================================
-// hls.probe
-// ============================================================
-
-/**
- * Fetch and parse an HLS playlist URL.
- * @param {string} url
- * @returns {Promise<object>}
- */
-async function handleProbe(url) {
-  const resp = await fetch(url, { credentials: 'omit' });
-  if (!resp.ok) throw new Error('Playlist fetch failed: ' + resp.status);
-  const text = await resp.text();
-  const parsed = parseM3U8(text, url);
-
-  if (parsed.kind === 'master') {
-    return { kind: 'master', variants: parsed.variants };
-  }
-  return {
-    kind: 'media',
-    encrypted: parsed.encrypted,
-    totalDuration: parsed.totalDuration,
-    targetDuration: parsed.targetDuration,
-  };
 }
 
 // ============================================================
