@@ -17,10 +17,6 @@ export function closePopover() {
   if (onClose) onClose();
 }
 
-export function isOpenFor(anchor) {
-  return !!current && current.anchor === anchor;
-}
-
 /**
  * @param {HTMLElement} anchor
  * @param {HTMLElement} el      the popover element (class "pop")

@@ -26,17 +26,6 @@
     }
   }
 
-  function extractFromScripts(regex, group) {
-    if (group == null) group = 1;
-    var scripts = document.querySelectorAll('script');
-    for (var i = 0; i < scripts.length; i++) {
-      var text = scripts[i].textContent || '';
-      var m = regex.exec(text);
-      if (m && m[group]) return m[group];
-    }
-    return null;
-  }
-
   function extractBalancedJson(text, startIdx) {
     if (text[startIdx] !== '{') return null;
     var depth = 0;
@@ -125,24 +114,6 @@
             kind: 'hls',
             source: 'vimeo',
             pageTitle: document.title + ' - HLS',
-          }));
-          break;
-        }
-      }
-    }
-
-    // DASH stream — pick first non-null CDN
-    var dash = files.dash;
-    if (dash && dash.cdns && typeof dash.cdns === 'object') {
-      var dashKeys = Object.keys(dash.cdns);
-      for (var j = 0; j < dashKeys.length; j++) {
-        var dashCdn = dash.cdns[dashKeys[j]];
-        if (dashCdn && dashCdn.url) {
-          sendEntry(withMeta({
-            url: dashCdn.url,
-            kind: 'dash',
-            source: 'vimeo',
-            pageTitle: document.title + ' - DASH',
           }));
           break;
         }
