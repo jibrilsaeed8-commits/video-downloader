@@ -174,20 +174,7 @@
   const hintSeen = new Set();
 
   function scanScripts() {
-    const find = globalThis.vdlFindM3u8Urls;
-    if (typeof find !== 'function') return;
-    const cap = find.MAX_SCAN_CHARS || 2000000;
-    const parts = [];
-    let length = 0;
-    for (const s of document.querySelectorAll('script:not([src])')) {
-      if (length >= cap) break;
-      const t = s.textContent || '';
-      if (!/\.m3u8/i.test(t)) continue;
-      parts.push(t);
-      length += t.length;
-    }
-    if (!parts.length) return;
-    for (const url of find(parts.join('\n'))) {
+    for (const url of globalThis.vdlScanScripts()) {
       if (hintSeen.has(url)) continue;
       hintSeen.add(url);
       try {

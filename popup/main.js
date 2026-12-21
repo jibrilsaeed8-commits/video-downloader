@@ -26,14 +26,14 @@ const state = {
 
 // ---------------------------------------------------------------- messaging
 
-export async function send(type, payload = {}) {
+async function send(type, payload = {}) {
   const res = await chrome.runtime.sendMessage({ type, ...payload });
   if (!res || !res.ok) throw new Error((res && res.error) || 'No response from the extension');
   return res;
 }
 
 let toastTimer = null;
-export function toast(msg, isError = false) {
+function toast(msg, isError = false) {
   const t = $('toast');
   t.textContent = msg;
   t.className = 'toast' + (isError ? ' err' : '');
@@ -244,7 +244,7 @@ function render() {
 
 const VIEW_TITLES = { list: 'Video Downloader', settings: 'Settings', history: 'History', nodetect: 'No video?' };
 
-export async function showView(name) {
+async function showView(name) {
   closePopover();
   state.view = name;
   for (const v of ['list', 'settings', 'history', 'nodetect']) $('view-' + v).hidden = v !== name;

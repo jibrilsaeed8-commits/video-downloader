@@ -79,22 +79,24 @@ test('optionLabel: an MP3 made from a named (dubbed) audio track shows the bitra
   assert.equal(optionLabel({ group: 'audio', container: 'MP3', mp3Kbps: 320, bitrateKbps: 320 }), 'MP3 · 320 kbps');
 });
 
-test('recording text: time, size, then the part once a part was saved', () => {
+test('recording parts: time, size, then the part once a part was saved', () => {
   const job = (p, extra = {}) => ({ kind: 'live', state: 'recording', progress: p, ...extra });
-  assert.equal(progressText(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 1 })), '● Recording 12:34 · 210 MB');
-  assert.equal(progressText(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 2 })), '● Recording 12:34 · 210 MB · part 2');
-  assert.equal(progressText(job({ seconds: 0, bytes: 0, part: 0 })), '● Recording 0:00');
-  assert.equal(progressText(job({ seconds: 5, bytes: 9, part: 1 }, { stopping: true })), 'Saving recording · 0:05');
+  const parts = (j) => recordingParts(j, 0);
+  assert.deepEqual(parts(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 1 })), { saving: false, seconds: 754, time: '12:34', meta: '210 MB' });
+  assert.equal(parts(job({ seconds: 754, bytes: 210 * 1024 * 1024, part: 2 })).meta, '210 MB · part 2');
+  assert.deepEqual(parts(job({ seconds: 0, bytes: 0, part: 0 })), { saving: false, seconds: 0, time: '0:00', meta: '' });
+  assert.deepEqual(parts(job({ seconds: 5, bytes: 9, part: 1 }, { stopping: true })), { saving: true, seconds: 5, time: '0:05', meta: '' });
   assert.equal(progressFraction(job({ seconds: 754, bytes: 1, part: 1 })), null);
 });
 
 test('recording timer runs on between progress updates, even through a long gap', () => {
   const job = { kind: 'live', state: 'recording', progress: { seconds: 40, bytes: 0, part: 0, at: 1000 } };
-  assert.equal(progressText(job, 1000), '● Recording 0:40');
-  assert.equal(progressText(job, 4400), '● Recording 0:43');
+  assert.equal(recordingParts(job, 1000).time, '0:40');
+  assert.equal(recordingParts(job, 4400).time, '0:43');
   // One slow piece can hold the next report up for 30 s: the timer keeps going.
-  assert.equal(progressText(job, 31000), '● Recording 1:10');
-  assert.equal(progressText({ ...job, stopping: true }, 4400), 'Saving recording · 0:40');
+  assert.equal(recordingParts(job, 31000).time, '1:10');
+  const stopping = recordingParts({ ...job, stopping: true }, 4400);
+  assert.deepEqual([stopping.saving, stopping.time], [true, '0:40']);
 });
 
 test('a report behind the timer (a piece failed) never freezes it', () => {
