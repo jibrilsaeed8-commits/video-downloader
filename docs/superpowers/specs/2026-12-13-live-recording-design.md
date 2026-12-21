@@ -1,7 +1,7 @@
 # Live stream recording — design
+Status: implemented (merged to master).
 
 Date: 2026-12-13
-Status: draft, builder-checked, waiting for approval
 
 ## Intent
 
