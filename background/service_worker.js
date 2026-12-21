@@ -11,7 +11,6 @@
  * chrome.storage.session; `ready` restores it before any handler reads state.
  */
 
-import { ignoredCapture } from './media-utils.js';
 import { createHub } from './ui-hub.js';
 import { onSettingsChanged } from './settings.js';
 import { createSettingsCache } from './settings-cache.js';
@@ -19,9 +18,10 @@ import { createBadge } from './badge.js';
 import { createOffscreenClient } from './offscreen-client.js';
 import { createPreviewFrames } from './preview-frames.js';
 import { createTabState } from './tab-state.js';
-import { createCaptureIntake, captureFromMessage } from './capture-intake.js';
+import { createCaptureIntake } from './capture-intake.js';
 import { createDownloadController, jobHosts } from './download-controller.js';
 import { createPopupHandlers } from './popup-api.js';
+import { createMessageRouter } from './messages.js';
 import { createRefererRules } from './referer.js';
 
 // =============================================================================
@@ -34,7 +34,7 @@ const { getSettings } = settingsCache;
 const session = chrome.storage.session;
 
 const tabState = createTabState({ session, getSettings, onChange: tabChanged });
-const { getTabState, getMeta, setMeta, persistCaptures, findCapture, forgetTab } = tabState;
+const { getTabState, persistCaptures, findCapture, forgetTab } = tabState;
 
 // Only tabs with an open popup get frames grabbed for their cards.
 const hub = createHub({
@@ -75,13 +75,6 @@ const referers = createRefererRules(chrome.declarativeNetRequest, {
 
 const intake = createCaptureIntake({ tabState, referers, onChange: tabChanged });
 const { addCapture, probe } = intake;
-
-/** Keep the larger main video; same src replaces (duration may be newer). */
-function mergeMainVideo(prev, next) {
-  if (!prev || !next) return next || prev;
-  if (prev.src && prev.src === next.src) return next;
-  return (next.area || 0) >= (prev.area || 0) ? next : prev;
-}
 
 function clearTab(tabId) {
   forgetTab(tabId, { keepEmptyCaptures: true });
@@ -148,76 +141,11 @@ const HANDLERS = createPopupHandlers({
   tabState, queue, probe, requestFrames, startDownload, clearTab, onChange: tabChanged, settingsCache,
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const { type } = message || {};
-
-  // --- from content scripts ---
-  if (type === 'addCapture') {
-    // A content script always speaks for its own tab; only the extension's own pages may name one.
-    const ownPage = (sender.url || '').startsWith(chrome.runtime.getURL(''));
-    const tabId = ownPage && message.tabId != null ? message.tabId : sender.tab?.id;
-    const partial = message.entry || {};
-    if (tabId == null || typeof partial.url !== 'string' || !partial.url) {
-      sendResponse({ ok: false, error: 'tabId and url required' });
-      return false;
-    }
-    const entry = captureFromMessage(partial);
-    if (ignoredCapture(entry)) {
-      sendResponse({ ok: true, ignored: true });
-      return false;
-    }
-    ready.then(() => {
-      if (sender.tab && sender.tab.favIconUrl) {
-        setMeta(tabId, { favicon: sender.tab.favIconUrl, pageTitle: sender.tab.title || null });
-      }
-      addCapture(tabId, entry);
-    });
-    sendResponse({ ok: true, id: entry.id });
-    return false;
-  }
-  if (type === 'pageMeta') {
-    const tabId = sender.tab && sender.tab.id;
-    const mv = message.mainVideo;
-    if (tabId == null || !mv || typeof mv !== 'object') { sendResponse({ ok: false }); return false; }
-    const clean = {
-      src: typeof mv.src === 'string' ? mv.src : null,
-      duration: typeof mv.duration === 'number' ? mv.duration : null,
-      area: typeof mv.area === 'number' ? mv.area : 0,
-    };
-    ready.then(() => setMeta(tabId, { mainVideo: mergeMainVideo(getMeta(tabId).mainVideo, clean) }));
-    sendResponse({ ok: true });
-    return false;
-  }
-
-  // --- from the offscreen document (and nothing else) ---
-  const fromOffscreen = !sender.tab && sender.url === chrome.runtime.getURL('offscreen/offscreen.html');
-  if (['hls.progress', 'hls.finished', 'rec.progress', 'rec.part'].includes(type) && !fromOffscreen) return false;
-  if (type === 'rec.progress') { ready.then(() => queue.handleRecProgress(message)); return false; }
-  if (type === 'rec.part') { ready.then(() => queue.handleRecPart(message)); return false; }
-  if (type === 'hls.progress') { ready.then(() => queue.handleHlsProgress(message)); return false; }
-  if (type === 'hls.finished') { ready.then(() => queue.handleHlsFinished(message)); return false; }
-
-  // --- from the popup ---
-  // Only the extension's own popup pages may drive downloads and settings.
-  const handler = HANDLERS[type];
-  if (!handler || !(sender.url || '').startsWith(chrome.runtime.getURL('popup/'))) return false;
-  ready
-    .then(() => handler(message))
-    .then((res) => sendResponse({ ok: true, ...res }))
-    .catch((err) => sendResponse({ ok: false, error: (err && err.message) || String(err) }));
-  return true;
+const router = createMessageRouter({
+  whenReady: tabState.whenReady, tabState, addCapture, queue, handlers: HANDLERS, hub,
 });
-
-chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'ui') return;
-  if (!((port.sender && port.sender.url) || '').startsWith(chrome.runtime.getURL('popup/'))) {
-    port.disconnect();
-    return;
-  }
-  port.onMessage.addListener((m) => {
-    if (m && m.type === 'subscribe' && typeof m.tabId === 'number') hub.subscribe(port, m.tabId);
-  });
-});
+chrome.runtime.onMessage.addListener(router.onMessage);
+chrome.runtime.onConnect.addListener(router.onConnect);
 
 // `ready` means the maps are restored. Rehydrating the queue runs after it,
 // separately, so a queue error can't block every later event and request.
