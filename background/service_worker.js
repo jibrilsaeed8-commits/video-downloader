@@ -3,38 +3,65 @@
  * and the popup connection.
  *
  *   captures (webRequest + content scripts)
- *     → per-tab captureMap (+ page meta, renames, hidden, HLS probe cache)
+ *     → per-tab captures (+ page meta, renames, hidden, HLS probe cache)
  *     → buildSources()  → cards        → ui-hub → popup
  *   popup requests → download queue (downloads.js) → chrome.downloads / offscreen
  *
  * Everything that must survive the SW being stopped lives in
  * chrome.storage.session; `ready` restores it before any handler reads state.
+ *
+ * This file only builds the parts and adds the listeners:
+ *   tab-state.js            per-tab captures, meta, names, hidden, probe cache
+ *   capture-intake.js       captures in: network sniffer, content scripts, probes
+ *   preview-frames.js       frames for cards with no thumbnail
+ *   badge.js                the toolbar badge
+ *   offscreen-client.js     opening/closing the offscreen page, its job adapter
+ *   download-controller.js  the queue wired to chrome.downloads and notifications
+ *   popup-api.js            popup requests
+ *   messages.js             who may send what; routes messages and the 'ui' port
+ *   settings-cache.js       the settings, read once
+ *
+ * Every listener is added here, synchronously, while the module first runs:
+ * an MV3 service worker (or Firefox event page) woken by an event only
+ * delivers it to listeners added by then.
  */
 
 import { createHub } from './ui-hub.js';
 import { onSettingsChanged } from './settings.js';
 import { createSettingsCache } from './settings-cache.js';
-import { createBadge } from './badge.js';
+import { createTabState } from './tab-state.js';
 import { createOffscreenClient } from './offscreen-client.js';
 import { createPreviewFrames } from './preview-frames.js';
-import { createTabState } from './tab-state.js';
+import { createBadge } from './badge.js';
+import { createRefererRules } from './referer.js';
 import { createCaptureIntake } from './capture-intake.js';
 import { createDownloadController, jobHosts } from './download-controller.js';
 import { createPopupHandlers } from './popup-api.js';
 import { createMessageRouter } from './messages.js';
-import { createRefererRules } from './referer.js';
 
 // =============================================================================
-// State (restored from storage.session on start)
+// Parts, in dependency order. The queue is built last of the core parts but
+// several parts need it: they read `queue` only when called, never here.
 // =============================================================================
+
+const session = chrome.storage.session;
 
 const settingsCache = createSettingsCache();
 const { getSettings } = settingsCache;
 
-const session = chrome.storage.session;
-
 const tabState = createTabState({ session, getSettings, onChange: tabChanged });
-const { getTabState, persistCaptures, findCapture, forgetTab } = tabState;
+const { getTabState, whenReady } = tabState;
+
+const offscreenClient = createOffscreenClient({ getQueue: () => queue });
+
+// Preview frames for cards with no site thumbnail (grabbed in the offscreen doc).
+const { requestFrames, forgetTried: forgetTriedFrames } = createPreviewFrames({
+  ensureOffscreen: offscreenClient.ensureOffscreen,
+  maybeCloseOffscreen: offscreenClient.maybeCloseOffscreen,
+  findCapture: tabState.findCapture,
+  persist: tabState.persistCaptures,
+  onChange: tabChanged,
+});
 
 // Only tabs with an open popup get frames grabbed for their cards.
 const hub = createHub({
@@ -47,24 +74,12 @@ const hub = createHub({
 });
 
 const badge = createBadge({ getTabState });
+
 /** Something about a tab's cards changed: refresh open popups and the badge. */
 function tabChanged(tabId) {
   hub.tabChanged(tabId);
   badge.refresh(tabId);
 }
-
-// =============================================================================
-// Capture store
-// =============================================================================
-
-// Preview frames for cards with no site thumbnail (grabbed in the offscreen doc).
-const { requestFrames, forgetTried: forgetTriedFrames } = createPreviewFrames({
-  ensureOffscreen: () => ensureOffscreen(),
-  maybeCloseOffscreen: () => maybeCloseOffscreen(),
-  findCapture,
-  persist: persistCaptures,
-  onChange: tabChanged,
-});
 
 // CDNs that refuse requests without the site's Referer (HTTP 412/403) get
 // it on the extension's own requests; see referer.js.
@@ -74,16 +89,35 @@ const referers = createRefererRules(chrome.declarativeNetRequest, {
 });
 
 const intake = createCaptureIntake({ tabState, referers, onChange: tabChanged });
-const { addCapture, probe } = intake;
+
+const downloads = createDownloadController({
+  session, getSettings, getTabState, offscreenClient, onJobChanged: (job) => hub.jobChanged(job),
+});
+const { queue } = downloads;
 
 function clearTab(tabId) {
-  forgetTab(tabId, { keepEmptyCaptures: true });
+  tabState.forgetTab(tabId, { keepEmptyCaptures: true });
   forgetTriedFrames(); // reloaded pages get their frames again
   tabChanged(tabId);
 }
 
+const popupHandlers = createPopupHandlers({
+  tabState,
+  queue,
+  probe: intake.probe,
+  requestFrames,
+  startDownload: downloads.startDownload,
+  clearTab,
+  onChange: tabChanged,
+  settingsCache,
+});
+
+const router = createMessageRouter({
+  whenReady, tabState, addCapture: intake.addCapture, queue, handlers: popupHandlers, hub,
+});
+
 // =============================================================================
-// Capture sources: network sniffer + content scripts
+// Listeners (all added now, in this order)
 // =============================================================================
 
 chrome.webRequest.onResponseStarted.addListener(
@@ -94,64 +128,40 @@ chrome.webRequest.onResponseStarted.addListener(
 
 // These wait for `ready`: an event that wakes the worker must not be undone
 // by restore() merging the previous page's stored captures back in.
-chrome.tabs.onRemoved.addListener((tabId) => ready.then(() => {
-  forgetTab(tabId, { keepEmptyCaptures: false });
+chrome.tabs.onRemoved.addListener((tabId) => whenReady().then(() => {
+  tabState.forgetTab(tabId, { keepEmptyCaptures: false });
 }));
 
 chrome.webNavigation.onCommitted.addListener((d) => {
-  if (d.frameId === 0) ready.then(() => clearTab(d.tabId));
+  if (d.frameId === 0) whenReady().then(() => clearTab(d.tabId));
 });
 
 chrome.webNavigation.onHistoryStateUpdated.addListener(intake.handleHistoryStateUpdated);
 
-// =============================================================================
-// Offscreen document (HLS fetch + ffmpeg mux)
-// =============================================================================
-
-// Read lazily: the queue is built below with this client's adapter.
-const offscreenClient = createOffscreenClient({ getQueue: () => queue });
-const { ensureOffscreen, maybeCloseOffscreen, checkHls } = offscreenClient;
-
-// =============================================================================
-// Download queue
-// =============================================================================
-
-const downloads = createDownloadController({
-  session, getSettings, getTabState, offscreenClient, onJobChanged: (job) => hub.jobChanged(job),
-});
-const { queue, ensurePolling, startDownload } = downloads;
-
-chrome.downloads.onChanged.addListener((delta) => { ready.then(() => queue.handleDownloadChanged(delta)); });
+chrome.downloads.onChanged.addListener((delta) => { whenReady().then(() => queue.handleDownloadChanged(delta)); });
 
 chrome.notifications.onClicked.addListener(downloads.handleNotificationClicked);
 chrome.notifications.onClosed.addListener(downloads.handleNotificationClosed);
 
 onSettingsChanged(() => {
   settingsCache.invalidate();
-  ready.then(() => queue.pump()).catch(() => {});
+  whenReady().then(() => queue.pump()).catch(() => {});
   hub.settingsChanged();
   for (const tabId of tabState.tabIds()) tabChanged(tabId);
 });
 
-// =============================================================================
-// Popup requests
-// =============================================================================
-
-const HANDLERS = createPopupHandlers({
-  tabState, queue, probe, requestFrames, startDownload, clearTab, onChange: tabChanged, settingsCache,
-});
-
-const router = createMessageRouter({
-  whenReady: tabState.whenReady, tabState, addCapture, queue, handlers: HANDLERS, hub,
-});
 chrome.runtime.onMessage.addListener(router.onMessage);
 chrome.runtime.onConnect.addListener(router.onConnect);
+
+// =============================================================================
+// Start
+// =============================================================================
 
 // `ready` means the maps are restored. Rehydrating the queue runs after it,
 // separately, so a queue error can't block every later event and request.
 const ready = tabState.start();
 ready
   .then(() => queue.rehydrate())
-  .then(() => checkHls())
+  .then(() => offscreenClient.checkHls())
   .catch((err) => console.warn('[vdl] rehydrate failed:', err))
-  .finally(() => ensurePolling());
+  .finally(() => downloads.ensurePolling());
