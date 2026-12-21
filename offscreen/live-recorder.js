@@ -1,5 +1,5 @@
 /**
- * live-recorder.js — record a live HLS stream into MP4 parts.
+ * live-recorder.js — record a live HLS or DASH stream into parts (MP4, MKV/WebM or MP3, as asked).
  *
  * Polls the video playlist (and the separate audio playlist, if any), keeps
  * every new piece as a Blob (Chrome moves large blobs to disk), and every
@@ -10,12 +10,11 @@
  *
  * All I/O comes in as functions so the loop runs in node tests.
  */
-'use strict';
-
-import { takeNew, partFull, audioCutCount, refreshDelayMs, PART_SECONDS, PART_BYTES } from './live-track.js';
+import { abortError } from './abort.js';
+import { takeNew, partFull, audioCutCount, refreshDelayMs, PART_SECONDS, PART_BYTES, TIME_EPS } from './live-track.js';
 
 /** No new video piece for this long ends the recording. */
-export const IDLE_MS = 60_000;
+const IDLE_MS = 60_000;
 /** Progress at most this often. */
 const PROGRESS_MS = 1000;
 
@@ -42,12 +41,6 @@ export function deadlineSignal(parents, ms) {
       for (const p of list) p.removeEventListener('abort', onParent);
     },
   };
-}
-
-function abortError() {
-  const e = new Error('cancelled');
-  e.name = 'AbortError';
-  return e;
 }
 
 /**
@@ -163,14 +156,14 @@ export function createRecorder(o) {
       bytes += p.bytes;
       const end = p.start + p.duration;
       if (audio) {
-        while (ai < audio.pieces.length && audio.pieces[ai].start + audio.pieces[ai].duration / 2 <= end + 1e-6) {
+        while (ai < audio.pieces.length && audio.pieces[ai].start + audio.pieces[ai].duration / 2 <= end + TIME_EPS) {
           bytes += audio.pieces[ai].bytes;
           ai++;
         }
       }
       if (partFull({ seconds: secs, bytes }, limits)) {
         // Separate audio must reach the cut time first, unless it ended or went quiet.
-        const audioLate = audio && audio.pos < end - 1e-6 && !audio.ended && now() - audio.lastNew < idleMs;
+        const audioLate = audio && audio.pos < end - TIME_EPS && !audio.ended && now() - audio.lastNew < idleMs;
         return audioLate ? null : { count: i + 1, end };
       }
     }

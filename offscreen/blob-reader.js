@@ -8,7 +8,7 @@
  */
 
 /** How much is read before it is folded into the Blob. */
-export const FLUSH_BYTES = 64 * 1024 * 1024;
+const FLUSH_BYTES = 64 * 1024 * 1024;
 
 /**
  * @param {ReadableStreamDefaultReader<Uint8Array>} reader

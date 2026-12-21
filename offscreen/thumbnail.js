@@ -6,8 +6,9 @@
  * decoded by a <video> element; a blob is same-origin, so the canvas isn't
  * tainted. An MP4/MOV whose index comes after its media data (most camera
  * files) gets the index fetched from there and joined on (mov-head.js); a
- * codec the browser can't decode (ProRes…) goes to ffmpeg while it's free. HLS: the first segment (plus init segment) is decoded the same way
- * when it is fragmented MP4, else by ffmpeg (MPEG-TS) — only while ffmpeg is
+ * codec the browser can't decode (ProRes…) goes to ffmpeg while it's free.
+ * HLS: the first segment (plus init segment) is decoded the same way when it
+ * is fragmented MP4, else by ffmpeg (MPEG-TS) — only while ffmpeg is
  * free, so a preview never waits behind a download. DASH: the manifest's
  * smallest video quality, init piece + first piece (or the start of the file).
  */
@@ -25,9 +26,11 @@ const FILE_BYTES = 4 * 1024 * 1024;
 /** Most bytes read for an index that comes after the media data (hours of video fit). */
 const INDEX_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
+/** A DASH frame comes from this many pieces: init + first piece (a list with no init: two pieces). */
+const THUMB_PIECES = 2;
 
 /** Seek a little in, past black intro frames, but stay inside the fetched part. */
-export function frameTime(duration) {
+function frameTime(duration) {
   if (!Number.isFinite(duration) || duration <= 0) return 0;
   return Math.min(1, duration / 10);
 }
@@ -176,7 +179,7 @@ async function dashParts(url, key, signal) {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const { segments, wholeFile } = mpdSegments(await res.text(), url, key);
   if (wholeFile) return readPrefix(segments[0].url, FILE_BYTES, signal);
-  const pick = segments.slice(0, 2); // init + first piece (a list with no init: two pieces)
+  const pick = segments.slice(0, THUMB_PIECES);
   const parts = [];
   await downloadSegments({ segments: pick, concurrency: 1, signal, onSegment: (i, data) => { parts[i] = data; } });
   return parts;

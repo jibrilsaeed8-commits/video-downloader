@@ -7,8 +7,6 @@
  * worker) would wipe the other's files. Each takes this lock for as long as
  * it uses ffmpeg's memory; the others wait their turn, first come first served.
  */
-'use strict';
-
 let tail = Promise.resolve();
 
 /**

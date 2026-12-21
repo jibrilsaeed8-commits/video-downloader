@@ -3,8 +3,6 @@
  * Pure functions, no DOM, no imports.
  */
 
-'use strict';
-
 /**
  * Resolve a potentially-relative URL against a base URL.
  * @param {string} url
