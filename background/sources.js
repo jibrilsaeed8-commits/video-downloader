@@ -193,7 +193,7 @@ function fmtOption(c) {
 /** CODECS that name a video codec. */
 const VIDEO_CODEC = /avc|hvc|hev|vp0|vp8|vp9|av01|mp4v/i;
 /** MP3 bitrates offered for every source with sound, best first. */
-export const MP3_KBPS = [320, 192, 128];
+const MP3_KBPS = [320, 192, 128];
 /** Bitrate of the one MP3 row each other named audio track (a dubbed language) gets. */
 const TRACK_MP3_KBPS = 192;
 /** Height MP3 conversion prefers when it has to take the audio out of a video stream. */

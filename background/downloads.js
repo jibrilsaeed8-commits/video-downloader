@@ -255,7 +255,7 @@ export function createQueue(deps) {
 
   async function offscreenHost(url) {
     const host = hostOf(url);
-    return Boolean(host) && Boolean(deps.offscreen.fetchFile) && (await offscreenHosts()).includes(host);
+    return Boolean(host) && (await offscreenHosts()).includes(host);
   }
 
   async function rememberOffscreenHost(url) {
@@ -284,7 +284,7 @@ export function createQueue(deps) {
   async function downloadEnded(job, ok, errorCode) {
     if (job.blobUrl) deps.offscreen.revoke(job.blobUrl);
     if (ok) return finish(job, 'done');
-    if (job.kind === 'direct' && !job.viaOffscreen && SERVER_REFUSED.has(errorCode) && deps.offscreen.fetchFile) {
+    if (job.kind === 'direct' && !job.viaOffscreen && SERVER_REFUSED.has(errorCode)) {
       return fetchViaOffscreen(job);
     }
     // Dismissing the Save As dialog is the user cancelling, not a failure.
