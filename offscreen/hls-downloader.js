@@ -9,6 +9,7 @@
 
 import { parseM3U8 } from './m3u8-parser.js';
 import { abortError, isAbort, throwIfAborted } from './abort.js';
+import { rangeHeader } from './http-helpers.js';
 
 /** Segments fetched at once when the caller doesn't say, and the most it may ask for. */
 export const DEFAULT_CONCURRENCY = 4;
@@ -164,8 +165,7 @@ export async function downloadSegments({ segments, concurrency = DEFAULT_CONCURR
       const seg = segments[idx];
       const headers = {};
       if (seg.byteRange) {
-        const end = seg.byteRange.offset + seg.byteRange.length - 1;
-        headers['Range'] = 'bytes=' + seg.byteRange.offset + '-' + end;
+        headers['Range'] = rangeHeader(seg.byteRange.offset, seg.byteRange.length);
       }
       try {
         const buf = await fetchBytes(
