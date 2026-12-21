@@ -29,7 +29,8 @@ import { probeHls } from './hls-probe.js';
 import { probeDash } from './dash-probe.js';
 import { createQueue, usesOffscreen } from './downloads.js';
 import { createHub } from './ui-hub.js';
-import { loadSettings, saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
+import { saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
+import { createSettingsCache } from './settings-cache.js';
 import { joinDownloadPath } from './filename-core.js';
 import { createRefererRules } from './referer.js';
 import { createOffscreenHost } from './offscreen-host.js';
@@ -69,11 +70,8 @@ const revealTabs = new Set();
 const hlsInfo = new Map();
 const probing = new Set();
 
-let settingsCache = null;
-async function getSettings() {
-  if (!settingsCache) settingsCache = await loadSettings();
-  return settingsCache;
-}
+const settingsCache = createSettingsCache();
+const { getSettings } = settingsCache;
 
 const session = chrome.storage.session;
 
@@ -601,7 +599,7 @@ chrome.notifications.onClicked.addListener(async (jobId) => {
 chrome.notifications.onClosed.addListener((jobId) => { session.remove(`notif:${jobId}`); });
 
 onSettingsChanged(() => {
-  settingsCache = null;
+  settingsCache.invalidate();
   ready.then(() => queue.pump()).catch(() => {});
   hub.settingsChanged();
   for (const tabId of captureMap.keys()) tabChanged(tabId);
@@ -717,7 +715,7 @@ const HANDLERS = {
   async saveSettings(m) {
     const s = normalizeSettings(m.settings || {});
     await saveSettings(s);
-    settingsCache = s;
+    settingsCache.set(s);
     return { settings: s };
   },
 };
