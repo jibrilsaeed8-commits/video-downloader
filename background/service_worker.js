@@ -23,7 +23,7 @@ import {
   resolveKind,
   mergeCapture,
 } from './media-utils.js';
-import { buildSources, effectiveFilename } from './sources.js';
+import { effectiveFilename } from './sources.js';
 import { contentScriptFiles } from './content-scripts.js';
 import { probeHls } from './hls-probe.js';
 import { probeDash } from './dash-probe.js';
@@ -34,14 +34,11 @@ import { createSettingsCache } from './settings-cache.js';
 import { createBadge } from './badge.js';
 import { createOffscreenClient, createOffscreenAdapter } from './offscreen-client.js';
 import { createPreviewFrames } from './preview-frames.js';
+import { createTabState, FIFO_CAP } from './tab-state.js';
 import { joinDownloadPath } from './filename-core.js';
 import { createRefererRules } from './referer.js';
 import { checkFile } from './file-check.js';
 
-const FIFO_CAP = 200;
-const PERSIST_MS = 100;
-/** Longest custom name a user can give a source. */
-const MAX_CUSTOM_NAME = 150;
 const POLL_MS = 1000;
 /** Every this many polls, ask the offscreen document which HLS jobs it still runs. */
 const HLS_CHECK_TICKS = 5;
@@ -54,18 +51,6 @@ const CARD_FIELDS = ['videoId', 'title', 'thumbnail', 'duration', 'width', 'heig
 // State (restored from storage.session on start)
 // =============================================================================
 
-/** @type {Map<number, object[]>} tabId → captures */
-const captureMap = new Map();
-/** @type {Map<number, {mainVideo, favicon, pageTitle}>} */
-const pageMetaMap = new Map();
-/** @type {Map<number, Record<string, string>>} tabId → sourceId → custom name */
-const renameMap = new Map();
-/** @type {Map<number, Set<string>>} tabId → user-hidden source ids */
-const hiddenMap = new Map();
-/** Tabs where the user clicked "N hidden" (show everything). In memory only. */
-const revealTabs = new Set();
-/** @type {Map<string, object>} playlist URL → HlsInfo */
-const hlsInfo = new Map();
 const probing = new Set();
 
 const settingsCache = createSettingsCache();
@@ -73,29 +58,8 @@ const { getSettings } = settingsCache;
 
 const session = chrome.storage.session;
 
-// =============================================================================
-// Card state per tab
-// =============================================================================
-
-function getMeta(tabId) {
-  return pageMetaMap.get(tabId) || { mainVideo: null, favicon: null, pageTitle: null };
-}
-
-async function getTabState(tabId) {
-  await ready;
-  const meta = getMeta(tabId);
-  return buildSources(captureMap.get(tabId) || [], {
-    settings: await getSettings(),
-    hls: Object.fromEntries(hlsInfo),
-    mainVideo: meta.mainVideo,
-    pageTitle: meta.pageTitle,
-    favicon: meta.favicon,
-    renames: renameMap.get(tabId) || {},
-    hidden: hiddenMap.get(tabId) || new Set(),
-    reveal: revealTabs.has(tabId),
-    language: navigator.language || '',
-  });
-}
+const tabState = createTabState({ session, getSettings, onChange: tabChanged });
+const { getTabState, getMeta, setMeta, persistCaptures, findCapture, forgetTab } = tabState;
 
 // Only tabs with an open popup get frames grabbed for their cards.
 const hub = createHub({
@@ -117,20 +81,6 @@ function tabChanged(tabId) {
 // =============================================================================
 // Capture store
 // =============================================================================
-
-const persistTimers = new Map();
-function persistCaptures(tabId) {
-  if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
-  persistTimers.set(tabId, setTimeout(() => {
-    persistTimers.delete(tabId);
-    session.set({ [`captures:${tabId}`]: captureMap.get(tabId) || [] });
-  }, PERSIST_MS));
-}
-
-/** The tab's capture whose dedupKey is `key`. */
-function findCapture(tabId, key) {
-  return (captureMap.get(tabId) || []).find((x) => dedupKey(x.url) === key);
-}
 
 // Preview frames for cards with no site thumbnail (grabbed in the offscreen doc).
 const { requestFrames, forgetTried: forgetTriedFrames } = createPreviewFrames({
@@ -158,10 +108,9 @@ function jobHosts(job) {
 
 function addCapture(tabId, entry) {
   if (reachesPrivate(entry)) return; // never request the local network for a public page
-  if (!captureMap.has(tabId)) captureMap.set(tabId, []);
-  const entries = captureMap.get(tabId);
+  const entries = tabState.ensureCaptures(tabId);
   // A piece of a DASH stream on this page (e.g. seg_12.m4v): the DASH card covers it.
-  if (isDashPieceCapture(entry, tabDashPieces(entries, (u) => hlsInfo.get(u)))) return;
+  if (isDashPieceCapture(entry, tabDashPieces(entries, (u) => tabState.getProbe(u)))) return;
 
   // Dedup by normalised URL; a re-sent capture fills in late fields
   // (duration, thumbnail…) and may upgrade its kind.
@@ -192,9 +141,9 @@ function addCapture(tabId, entry) {
 
 /** Remove captures that turned out to be pieces of a probed DASH stream on the tab. */
 function dropDashPieces(tabId) {
-  const entries = captureMap.get(tabId);
+  const entries = tabState.captures(tabId);
   if (!entries) return;
-  const list = tabDashPieces(entries, (u) => hlsInfo.get(u));
+  const list = tabDashPieces(entries, (u) => tabState.getProbe(u));
   if (!list.length) return;
   let changed = false;
   for (let i = entries.length - 1; i >= 0; i--) {
@@ -237,27 +186,18 @@ async function checkFileCapture(tabId, url) {
  * page's Referer too.
  */
 async function probe(url, tabId, force = false, kind = 'hls', pageUrl = null) {
-  if (probing.has(url) || (!force && hlsInfo.has(url))) return;
+  if (probing.has(url) || (!force && tabState.hasProbe(url))) return;
   probing.add(url);
   try {
     const info = kind === 'dash' ? await probeDash(url) : await probeHls(url);
     if (kind === 'dash' && info.ok) {
       await Promise.all(info.hosts.map((h) => referers.ensure('https://' + h + '/', pageUrl)));
     }
-    hlsInfo.set(url, info);
-    session.set({ [`hls:${url}`]: info });
+    tabState.saveProbe(url, info);
     if (kind === 'dash' && info.ok) dropDashPieces(tabId);
   } finally {
     probing.delete(url);
   }
-  tabChanged(tabId);
-}
-
-function setMeta(tabId, patch) {
-  const next = { ...getMeta(tabId), ...patch };
-  if (JSON.stringify(next) === JSON.stringify(getMeta(tabId))) return;
-  pageMetaMap.set(tabId, next);
-  session.set({ [`meta:${tabId}`]: next });
   tabChanged(tabId);
 }
 
@@ -266,37 +206,6 @@ function mergeMainVideo(prev, next) {
   if (!prev || !next) return next || prev;
   if (prev.src && prev.src === next.src) return next;
   return (next.area || 0) >= (prev.area || 0) ? next : prev;
-}
-
-/** Drop cached HLS probes no tab's captures refer to (tokenized URLs pile up otherwise). */
-function pruneHlsCache() {
-  const used = new Set();
-  for (const entries of captureMap.values()) for (const e of entries) used.add(e.url);
-  const stale = [...hlsInfo.keys()].filter((url) => !used.has(url));
-  for (const url of stale) hlsInfo.delete(url);
-  if (stale.length) session.remove(stale.map((url) => `hls:${url}`));
-}
-
-/**
- * Forget everything about a tab's page. Never touches download jobs.
- * With keepEmptyCaptures the tab stays known, with an empty capture list (a
- * navigation); without it the tab is gone (closed).
- */
-function forgetTab(tabId, { keepEmptyCaptures }) {
-  if (keepEmptyCaptures) captureMap.set(tabId, []);
-  else captureMap.delete(tabId);
-  pageMetaMap.delete(tabId);
-  renameMap.delete(tabId);
-  hiddenMap.delete(tabId);
-  revealTabs.delete(tabId);
-  if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
-  if (keepEmptyCaptures) {
-    session.set({ [`captures:${tabId}`]: [] });
-  } else {
-    session.remove([`captures:${tabId}`]);
-  }
-  session.remove([`meta:${tabId}`, `renames:${tabId}`, `hidden:${tabId}`]);
-  pruneHlsCache();
 }
 
 function clearTab(tabId) {
@@ -361,11 +270,11 @@ chrome.webNavigation.onCommitted.addListener((d) => {
 // The extractor re-emits for the new page.
 chrome.webNavigation.onHistoryStateUpdated.addListener((d) => ready.then(() => {
   if (d.frameId !== 0) return;
-  const entries = captureMap.get(d.tabId);
+  const entries = tabState.captures(d.tabId);
   if (!entries) return;
   const kept = entries.filter((e) => !e.extractor);
   if (kept.length === entries.length) return;
-  captureMap.set(d.tabId, kept);
+  tabState.setCaptures(d.tabId, kept);
   persistCaptures(d.tabId);
   tabChanged(d.tabId);
 }));
@@ -457,7 +366,7 @@ onSettingsChanged(() => {
   settingsCache.invalidate();
   ready.then(() => queue.pump()).catch(() => {});
   hub.settingsChanged();
-  for (const tabId of captureMap.keys()) tabChanged(tabId);
+  for (const tabId of tabState.tabIds()) tabChanged(tabId);
 });
 
 // =============================================================================
@@ -510,8 +419,8 @@ async function forceDetect(tabId) {
       }).catch(() => {});
     }
   }));
-  for (const c of captureMap.get(tabId) || []) {
-    const info = hlsInfo.get(c.url);
+  for (const c of tabState.captures(tabId) || []) {
+    const info = tabState.getProbe(c.url);
     if (c.kind === 'hls' && (!info || !info.ok)) probe(c.url, tabId, true);
     else if (c.kind === 'dash' && !c.extractor && (!info || !info.ok)) probe(c.url, tabId, true, 'dash', c.pageUrl);
   }
@@ -524,19 +433,12 @@ const HANDLERS = {
   async cancel(m) { await queue.cancel(m.jobId); return {}; },
   async stop(m) { await queue.stop(m.jobId); return {}; },
   async rename(m) {
-    const r = { ...(renameMap.get(m.tabId) || {}) };
-    const name = typeof m.name === 'string' ? m.name.trim().slice(0, MAX_CUSTOM_NAME) : '';
-    if (name) r[m.sourceId] = name; else delete r[m.sourceId];
-    renameMap.set(m.tabId, r);
-    session.set({ [`renames:${m.tabId}`]: r });
+    tabState.rename(m.tabId, m.sourceId, m.name);
     tabChanged(m.tabId);
     return {};
   },
   async hideSource(m) {
-    const h = hiddenMap.get(m.tabId) || new Set();
-    h.add(m.sourceId);
-    hiddenMap.set(m.tabId, h);
-    session.set({ [`hidden:${m.tabId}`]: [...h] });
+    tabState.hideSource(m.tabId, m.sourceId);
     tabChanged(m.tabId);
     return {};
   },
@@ -547,10 +449,7 @@ const HANDLERS = {
     return {};
   },
   async revealHidden(m) {
-    // Show everything again: junk-filtered cards and the ones the user hid.
-    revealTabs.add(m.tabId);
-    hiddenMap.delete(m.tabId);
-    session.remove(`hidden:${m.tabId}`);
+    tabState.revealHidden(m.tabId);
     tabChanged(m.tabId);
     return {};
   },
@@ -646,41 +545,9 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// =============================================================================
-// Restore after the service worker (re)starts
-// =============================================================================
-
-async function restore() {
-  let all = {};
-  try { all = await session.get(null); } catch { return; }
-  const touched = new Set();
-  for (const [key, value] of Object.entries(all)) {
-    const [prefix, rest] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
-    if (prefix === 'hls') { if (!hlsInfo.has(rest)) hlsInfo.set(rest, value); continue; }
-    const tabId = parseInt(rest, 10);
-    if (isNaN(tabId)) continue;
-    if (prefix === 'captures' && Array.isArray(value) && value.length) {
-      // Merge: captures that arrived during the async read must not be lost.
-      const live = captureMap.get(tabId) || [];
-      const liveKeys = new Set(live.map((e) => dedupKey(e.url)));
-      captureMap.set(tabId, value.filter((e) => !liveKeys.has(dedupKey(e.url))).concat(live).slice(-FIFO_CAP));
-      touched.add(tabId);
-    } else if (prefix === 'meta' && value && !pageMetaMap.has(tabId)) {
-      pageMetaMap.set(tabId, value);
-    } else if (prefix === 'renames' && value) {
-      renameMap.set(tabId, value);
-    } else if (prefix === 'hidden' && Array.isArray(value)) {
-      hiddenMap.set(tabId, new Set(value));
-    }
-  }
-  return touched;
-}
-
 // `ready` means the maps are restored. Rehydrating the queue runs after it,
 // separately, so a queue error can't block every later event and request.
-const ready = restore()
-  .catch(() => new Set())
-  .then((touched) => { for (const tabId of touched || []) tabChanged(tabId); });
+const ready = tabState.start();
 ready
   .then(() => queue.rehydrate())
   .then(() => checkHls())
