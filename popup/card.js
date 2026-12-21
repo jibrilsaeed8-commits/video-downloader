@@ -73,6 +73,29 @@ function detailsEl(source, option, a) {
   return dl;
 }
 
+/** The ▾ menu of a card: record/download, MP3, copy the address, details. */
+function menuItems(source, option, view, a) {
+  const live = !!source.live;
+  const hasSound = source.options.some((o) => o.mp3Kbps);
+  return [
+    { label: live ? 'Record' : 'Download', onClick: () => a.download(source, option.id, 'av', false) },
+    live ? null : { label: 'Download as…', hint: 'pick folder', onClick: () => a.download(source, option.id, 'av', true) },
+    {
+      label: live ? 'Record as MP3' : 'Download as MP3',
+      disabled: !hasSound,
+      title: hasSound ? 'quality set in Settings' : (live ? 'this stream has no sound' : 'this video has no sound'),
+      onClick: () => a.download(source, option.id, 'audio', false),
+    },
+    'sep',
+    { label: 'Copy URL', onClick: () => a.copy(optionUrl(source, option)) },
+    {
+      label: view.detailsOpen ? 'Hide details' : 'Details',
+      hint: live ? 'format, source' : 'format, size, source',
+      onClick: () => a.toggleDetails(source.id),
+    },
+  ].filter(Boolean);
+}
+
 /**
  * @param {object} source  from the SW (background/sources.js)
  * @param {object} view    {job, finished, failed, selectedId, renaming, detailsOpen, whyOpen, confirming}
@@ -154,30 +177,7 @@ export function renderCard(source, view, ctx) {
     sel.addEventListener('click', () => openListbox(sel, source.options, option && option.id, (id) => a.select(source.id, id)));
 
     const more = h('button', { class: 'more', title: 'More', 'aria-label': 'More download options', 'aria-haspopup': 'menu', text: '▾' });
-    more.addEventListener('click', () => openMenu(more, source.live ? [
-      { label: 'Record', onClick: () => a.download(source, option.id, 'av', false) },
-      {
-        label: 'Record as MP3',
-        disabled: !source.options.some((o) => o.mp3Kbps),
-        title: source.options.some((o) => o.mp3Kbps) ? 'quality set in Settings' : 'this stream has no sound',
-        onClick: () => a.download(source, option.id, 'audio', false),
-      },
-      'sep',
-      { label: 'Copy URL', onClick: () => a.copy(optionUrl(source, option)) },
-      { label: view.detailsOpen ? 'Hide details' : 'Details', hint: 'format, source', onClick: () => a.toggleDetails(source.id) },
-    ] : [
-      { label: 'Download', onClick: () => a.download(source, option.id, 'av', false) },
-      { label: 'Download as…', hint: 'pick folder', onClick: () => a.download(source, option.id, 'av', true) },
-      {
-        label: 'Download as MP3',
-        disabled: !source.options.some((o) => o.mp3Kbps),
-        title: source.options.some((o) => o.mp3Kbps) ? 'quality set in Settings' : 'this video has no sound',
-        onClick: () => a.download(source, option.id, 'audio', false),
-      },
-      'sep',
-      { label: 'Copy URL', onClick: () => a.copy(optionUrl(source, option)) },
-      { label: view.detailsOpen ? 'Hide details' : 'Details', hint: 'format, size, source', onClick: () => a.toggleDetails(source.id) },
-    ]));
+    more.addEventListener('click', () => openMenu(more, menuItems(source, option, view, a)));
 
     body.appendChild(h('div', { class: 'ctl' },
       h('button', { class: 'sq', title: 'Rename', 'aria-label': 'Rename', text: '✎', onclick: () => a.startRename(source.id) }),

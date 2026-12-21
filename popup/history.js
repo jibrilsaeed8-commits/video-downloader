@@ -3,7 +3,7 @@
  * stored in the browser only).
  */
 
-import { h } from './popover.js';
+import { h, miniThumb } from './popover.js';
 import { humanSize, relativeTime } from './format.js';
 
 export async function mount(container, api) {
@@ -19,10 +19,7 @@ export async function mount(container, api) {
   }
 
   const rows = history.map((e) => {
-    const mini = e.thumbnail
-      ? h('img', { class: 'mini', src: e.thumbnail, alt: '', referrerpolicy: 'no-referrer' })
-      : h('div', { class: 'mini' });
-    if (mini.tagName === 'IMG') mini.addEventListener('error', () => mini.replaceWith(h('div', { class: 'mini' })));
+    const mini = miniThumb(e.thumbnail);
     const status = e.ok
       ? [h('span', { class: 'ok', text: '✓ ' }), [humanSize(e.sizeBytes), e.site, relativeTime(e.finishedAt)].filter(Boolean).join(' · ')]
       : [h('span', { class: 'err', text: '✕ ' }), 'failed: ' + (e.error || 'unknown') + ' · ' + relativeTime(e.finishedAt)];

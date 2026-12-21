@@ -4,7 +4,7 @@
  * job belongs to another tab). Only the Cancel button stops a job.
  */
 
-import { h } from './popover.js';
+import { h, miniThumb } from './popover.js';
 import { patchProgress, jobButton } from './card.js';
 
 /**
@@ -28,10 +28,7 @@ export function renderStrip(container, jobs, hasCard, onCancel, onStop) {
     let row = container.querySelector(`.strip-row[data-job="${CSS.escape(job.id)}"]`);
     if (row && row.dataset.sig !== sig) { row.remove(); row = null; }
     if (!row) {
-      const mini = meta.thumbnail
-        ? h('img', { class: 'mini', src: meta.thumbnail, alt: '', referrerpolicy: 'no-referrer' })
-        : h('div', { class: 'mini' });
-      if (mini.tagName === 'IMG') mini.addEventListener('error', () => mini.replaceWith(h('div', { class: 'mini' })));
+      const mini = miniThumb(meta.thumbnail);
       row = h('div', { class: 'strip-row', 'data-job': job.id, 'data-sig': sig },
         mini,
         h('div', { class: 'grow' },

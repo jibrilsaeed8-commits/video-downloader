@@ -83,3 +83,11 @@ export function h(tag, props, ...children) {
   }
   return el;
 }
+
+/** Small thumbnail for a list row; a blank box when there is none or it fails to load. */
+export function miniThumb(url) {
+  if (!url) return h('div', { class: 'mini' });
+  const img = h('img', { class: 'mini', src: url, alt: '', referrerpolicy: 'no-referrer' });
+  img.addEventListener('error', () => img.replaceWith(h('div', { class: 'mini' })));
+  return img;
+}
