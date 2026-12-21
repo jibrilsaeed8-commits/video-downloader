@@ -2,7 +2,7 @@
 
 A Chromium MV3 browser extension that detects and downloads videos from web pages, including direct progressive files, HLS streams (muxed to MP4 via ffmpeg.wasm), and site-specific extractions for Vimeo and YouTube.
 
-**Status: 0.1.0 — unpacked-load only.** This extension is not published to the Chrome Web Store and must be side-loaded in developer mode. It will not pass Web Store review due to YouTube ToS restrictions.
+**Status: 0.2.0 — unpacked-load only.** This extension is not published to a store and must be side-loaded in developer mode. It will not pass Web Store review due to YouTube ToS restrictions. `npm run build` makes the per-browser packages (see Development).
 
 ---
 
@@ -38,15 +38,12 @@ Tested on Windows only so far; Linux is planned.
 
 ### Prerequisites
 
-- Google Chrome (or any Chromium-based browser) with **Developer mode** enabled at `chrome://extensions`
-- Node.js is **not required** at runtime — there is no build step
+- Chrome or Edge with **Developer mode** enabled at `chrome://extensions` (the source folder loads as it is), or Firefox 128+ with the `dist/firefox` build
+- Node.js is **not required** to load the source folder in Chrome or Edge; it is only needed for `npm run build` (Firefox and store packages), the unit tests and the end-to-end tests
 
-### 1. Clone the repository
+### 1. Get the source
 
-```bash
-git clone https://github.com/YOUR_USERNAME/video-download-extension.git
-cd video-download-extension
-```
+Use a local clone or a copy of the `video-download-extension` folder. The folder you load is the one that holds `manifest.json`.
 
 ### 2. Download ffmpeg.wasm vendor files
 
@@ -103,6 +100,8 @@ Click **⚙** in the popup footer. Every change saves immediately (`chrome.stora
 | Hide tiny clips and ads | On | Hides sources under 20 s or 500 KB (never site-extracted videos or the page's main video). |
 | Keep a history of downloads | On | Last 200 downloads, stored in this browser only. |
 | Show finished downloads in the list | On | Finished cards show "✓ Downloaded · Show". |
+| MP3 quality | 192 kbps | 320 / 192 / 128 kbps, used by "Download as MP3" and when a card's default is audio only. |
+| Record live streams from the oldest part still available | Off | Start a live recording at the start of the stream's rewind window instead of the live edge. |
 
 Settings from v0.1 (subfolder, parallel chunks, Ask where to save) are migrated automatically.
 

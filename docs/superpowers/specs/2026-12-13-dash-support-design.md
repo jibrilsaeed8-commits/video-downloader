@@ -1,4 +1,5 @@
 # MPEG-DASH (`.mpd`) support — design
+Status: implemented (merged to master).
 
 Date: 2026-12-13 · Size: project · Backlog item "MPEG-DASH (`.mpd`) support"
 
