@@ -10,6 +10,10 @@
 import { parseM3U8 } from './m3u8-parser.js';
 import { abortError, isAbort, throwIfAborted } from './abort.js';
 
+/** Segments fetched at once when the caller doesn't say, and the most it may ask for. */
+export const DEFAULT_CONCURRENCY = 4;
+const MAX_CONCURRENCY = 16;
+
 /** HTTP statuses worth retrying; other 4xx fail immediately. */
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
@@ -139,7 +143,7 @@ export async function fetchMediaPlaylist(url, signal) {
  * @param {(byteCount: number) => void} [o.onFetched]  called after each segment
  * @param {number} [o.retries]
  */
-export async function downloadSegments({ segments, concurrency = 4, signal, onSegment, onFetched, retries = 3 }) {
+export async function downloadSegments({ segments, concurrency = DEFAULT_CONCURRENCY, signal, onSegment, onFetched, retries = 3 }) {
   const total = segments.length;
   if (total === 0) return;
 
@@ -181,7 +185,7 @@ export async function downloadSegments({ segments, concurrency = 4, signal, onSe
     }
   };
 
-  const n = Math.max(1, Math.min(concurrency | 0 || 4, 16));
+  const n = Math.max(1, Math.min(concurrency | 0 || DEFAULT_CONCURRENCY, MAX_CONCURRENCY));
   const workers = [];
   for (let w = 0; w < n; w++) workers.push(worker());
   try {

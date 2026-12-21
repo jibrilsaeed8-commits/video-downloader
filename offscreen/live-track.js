@@ -1,5 +1,5 @@
 /**
- * live-track.js — pure decisions for recording a live HLS playlist: which
+ * live-track.js — pure decisions for recording a live HLS or DASH playlist: which
  * pieces of a refreshed playlist are new, when a part is full, where the
  * audio track cuts, and how often to refresh. No I/O here.
  */
@@ -9,6 +9,11 @@ export const PART_SECONDS = 1800;
 export const PART_BYTES = 1024 ** 3;
 /** A recording starts with up to this many seconds of already-listed pieces. */
 export const START_WINDOW_SECONDS = 30;
+/** Slack for float rounding when media times are compared. */
+export const TIME_EPS = 1e-6;
+/** The playlist is refreshed every half target duration, kept between these many seconds. */
+const REFRESH_MIN_SECONDS = 1;
+const REFRESH_MAX_SECONDS = 6;
 
 /**
  * The pieces of a refreshed media playlist not taken before.
@@ -71,12 +76,12 @@ export function partFull(part, limits = { seconds: PART_SECONDS, bytes: PART_BYT
  */
 export function audioCutCount(pieces, end) {
   let n = 0;
-  while (n < pieces.length && pieces[n].start + pieces[n].duration / 2 <= end + 1e-6) n++;
+  while (n < pieces.length && pieces[n].start + pieces[n].duration / 2 <= end + TIME_EPS) n++;
   return n;
 }
 
-/** Refresh every half target duration, kept between 1 and 6 seconds. */
+/** Refresh every half target duration, kept between REFRESH_MIN_SECONDS and REFRESH_MAX_SECONDS. */
 export function refreshDelayMs(targetDuration) {
   const half = (Number(targetDuration) || 0) / 2;
-  return Math.round(Math.min(6, Math.max(1, half)) * 1000);
+  return Math.round(Math.min(REFRESH_MAX_SECONDS, Math.max(REFRESH_MIN_SECONDS, half)) * 1000);
 }

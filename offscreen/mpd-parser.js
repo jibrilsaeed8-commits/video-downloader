@@ -378,6 +378,8 @@ function rangeOf(s) {
  * hostile manifest can ask for billions: refuse it rather than run out of memory.
  */
 const MAX_PIECES = 200000;
+/** Slack for float rounding when a duration is divided into a whole number of pieces. */
+const COUNT_EPS = 1e-9;
 
 function tooManyPieces() {
   return new Error('This DASH quality lists too many pieces');
@@ -411,7 +413,7 @@ function templateSegments(m, x, nodes) {
       if (r < 0) {
         const next = S[i + 1] && num(S[i + 1].attrs.t);
         const stop = next != null ? next : end;
-        r = stop != null ? Math.max(0, Math.ceil((stop - t) / d - 1e-9) - 1) : 0;
+        r = stop != null ? Math.max(0, Math.ceil((stop - t) / d - COUNT_EPS) - 1) : 0;
       }
       if (segments.length + r + 1 > MAX_PIECES) throw tooManyPieces();
       for (let k = 0; k <= r; k++) {
@@ -426,7 +428,7 @@ function templateSegments(m, x, nodes) {
   const duration = num(inherited(nodes, 'duration'));
   if (!duration || end == null) return segments;
   const endNumber = num(inherited(nodes, 'endNumber'));
-  let count = Math.ceil((end - pto) / duration - 1e-9);
+  let count = Math.ceil((end - pto) / duration - COUNT_EPS);
   if (endNumber != null) count = Math.min(count, endNumber - first + 1);
   if (count > MAX_PIECES) throw tooManyPieces();
   for (let k = 0; k < count; k++) {
@@ -585,7 +587,7 @@ function liveTemplate(m, x, nodes, clock) {
       if (r < 0) {
         const next = S[i + 1] && num(S[i + 1].attrs.t);
         const stop = next != null ? next : end;
-        r = stop != null ? Math.max(0, Math.floor((stop - t) / d + 1e-9) - 1) : 0;
+        r = stop != null ? Math.max(0, Math.floor((stop - t) / d + COUNT_EPS) - 1) : 0;
       }
       if (segments.length + r + 1 > MAX_PIECES) throw tooManyPieces();
       target = Math.max(target, d / timescale);
@@ -606,14 +608,14 @@ function liveTemplate(m, x, nodes, clock) {
   let to; // piece indexes, inclusive
   if (clock.live) {
     if (elapsed == null) throw new Error('This live stream has no clock to find its newest piece');
-    to = Math.floor(elapsed / secs + 1e-9) - 2;
+    to = Math.floor(elapsed / secs + COUNT_EPS) - 2;
     const tsbd = isoDuration(m.mpd.attrs.timeShiftBufferDepth);
     const depth = Math.min(tsbd != null ? tsbd : LIVE_DEFAULT_DEPTH_SECONDS, LIVE_MAX_DEPTH_SECONDS);
     from = Math.max(0, to - Math.max(1, Math.round(depth / secs)) + 1);
   } else {
     if (m.duration == null) throw new Error('DASH quality has no segments');
     from = 0;
-    to = Math.ceil(m.duration / secs - 1e-9) - 1;
+    to = Math.ceil(m.duration / secs - COUNT_EPS) - 1;
   }
   if (endNumber != null) to = Math.min(to, endNumber - first);
   if (to - from + 1 > MAX_PIECES) throw tooManyPieces();
@@ -774,8 +776,11 @@ export function matchesDashPiece(url, pieces) {
   return c.patterns.some((p) => p.path.test(key) && p.query.every(([name, re]) => has(name, (v) => re.test(v))));
 }
 
+/** A one-file DASH quality is fetched in ranges of this many bytes. */
+const DASH_RANGE_BYTES = 4 * 1024 * 1024;
+
 /** Byte ranges covering `[0, size)`, `chunk` bytes each (the last may be shorter). */
-export function splitRanges(url, size, chunk = 4 * 1024 * 1024) {
+export function splitRanges(url, size, chunk = DASH_RANGE_BYTES) {
   const out = [];
   for (let offset = 0; offset < size; offset += chunk) {
     out.push({ url, byteRange: { offset, length: Math.min(chunk, size - offset) } });

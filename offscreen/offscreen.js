@@ -2,28 +2,32 @@
  * offscreen.js — ES module entry point for the offscreen document.
  *
  * Handles messages from the service worker:
- *   hls.download   — start a job (HLS, or DASH when dashUrl is set); replies at once with {ok, started}. The
- *                    result arrives later as a separate `hls.finished` message
- *                    so no long-lived reply channel depends on the SW staying
- *                    alive for the whole download.
+ *   hls.download   — start a job: HLS, or DASH when dashUrl is set; the whole video,
+ *                    only its audio (mode 'audio'), or an MP3 (mp3Kbps). Replies at
+ *                    once with {ok, started}. The result arrives later as a separate
+ *                    `hls.finished` message so no long-lived reply channel depends
+ *                    on the SW staying alive for the whole download.
  *   hls.cancel     — abort an in-progress job (fetch or mux phase)
  *   hls.revoke     — release a finished blob URL once the browser saved it
  *   hls.status     — reply {ok, active: [requestId…]} (the SW fails jobs missing here)
  *   rec.start      — start recording a live HLS or DASH stream; replies at once, ends with hls.finished
  *   rec.stop       — save the recording's last part and end it
  *   file.download  — fetch one direct file into a blob (for servers that refuse
- *                    chrome.downloads without the site's Referer); reports
- *                    through the same hls.progress / hls.finished messages
+ *                    chrome.downloads without the site's Referer), or convert it
+ *                    to MP3; reports through the same hls.progress / hls.finished
+ *                    messages
+ *   thumb.grab     — grab one preview frame of a file, HLS or DASH quality; replies
+ *                    later with {ok, dataUrl}
  *
  * Sends to the service worker:
- *   hls.progress   — {requestId, done, total, bytes} | {requestId, phase}
+ *   hls.progress   — {requestId, done, total, bytes} | {requestId, phase, ratio?}
  *   hls.finished   — {requestId, ok, blobUrl?, sizeBytes?, error?, cancelled?}
  *   rec.progress   — {requestId, seconds, bytes, part}
  *   rec.part       — {requestId, part, blobUrl, sizeBytes, last} for each saved part
  */
 
 import { parseM3U8 } from './m3u8-parser.js';
-import { fetchMediaPlaylist, downloadSegments, fetchBytes } from './hls-downloader.js';
+import { fetchMediaPlaylist, downloadSegments, fetchBytes, DEFAULT_CONCURRENCY } from './hls-downloader.js';
 import { isAbort, throwIfAborted, failureOf } from './abort.js';
 import { mpdSegments, mpdLiveSegments, splitRanges } from './mpd-parser.js';
 import { isFromServiceWorker } from './sender-check.js';
@@ -34,6 +38,14 @@ import { getFFmpeg, execAbortable, isLive, toBytes, removeFiles } from './ffmpeg
 import { grabFrame } from './thumbnail.js';
 import { withFfmpeg } from './ffmpeg-lock.js';
 import { createRecorder, deadlineSignal } from './live-recorder.js';
+
+/** Progress messages for a file download or an MP3 conversion go out at most this often. */
+const PROGRESS_THROTTLE_MS = 500;
+/** A live DASH manifest is fetched again once older than its minimumUpdatePeriod, kept between these (seconds). */
+const DASH_MANIFEST_MIN_AGE_S = 1;
+const DASH_MANIFEST_MAX_AGE_S = 10;
+/** The manifest age used until it names a minimumUpdatePeriod (seconds). */
+const DASH_MANIFEST_DEFAULT_AGE_S = 2;
 
 /** @type {Map<string, AbortController>} requestId → controller */
 const activeDownloads = new Map();
@@ -149,11 +161,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-/** Send conversion progress at most every FILE_PROGRESS_MS. */
+/** Send conversion progress at most every PROGRESS_THROTTLE_MS. */
 function ratioReporter(requestId) {
   let last = 0;
   return (ratio) => {
-    if (Date.now() - last < FILE_PROGRESS_MS) return;
+    if (Date.now() - last < PROGRESS_THROTTLE_MS) return;
     last = Date.now();
     sendProgress(requestId, { phase: 'muxing', ratio });
   };
@@ -181,9 +193,6 @@ function finished(msg) {
 // file.download
 // ============================================================
 
-/** Progress messages at most this often. */
-const FILE_PROGRESS_MS = 500;
-
 /**
  * Fetch a whole file into a blob. The service worker's declarativeNetRequest
  * rule adds the site's Referer to this request (it can't reach chrome.downloads).
@@ -202,7 +211,7 @@ async function runFile(requestId, url, signal, mp3 = null) {
     type: res.headers.get('content-type') || 'application/octet-stream',
     maxBytes: mp3 ? MAX_CONVERT_BYTES : 0,
     onBytes: (bytes) => {
-      if (Date.now() - last < FILE_PROGRESS_MS) return;
+      if (Date.now() - last < PROGRESS_THROTTLE_MS) return;
       last = Date.now();
       sendProgress(requestId, { done: 0, total, bytes });
     },
@@ -298,7 +307,7 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
     for (const t of tracks) {
       await downloadSegments({
         segments: t.segments,
-        concurrency: concurrency || 4,
+        concurrency: concurrency || DEFAULT_CONCURRENCY,
         signal,
         onSegment: async (idx, data) => {
           await ffmpeg.writeFile(t.files[idx], data);
@@ -407,19 +416,19 @@ async function fetchLiveText(url, signals, what) {
 
 /**
  * A live DASH "playlist" per quality key. Both tracks read one manifest, fetched
- * again once it is older than its minimumUpdatePeriod (kept between 1 and 10 s).
+ * again once it is older than its minimumUpdatePeriod (kept between DASH_MANIFEST_MIN_AGE_S and DASH_MANIFEST_MAX_AGE_S).
  */
 function dashPlaylists(mpdUrl, signal) {
   let text = null;
   let at = 0;
-  let maxAge = 2000;
+  let maxAge = DASH_MANIFEST_DEFAULT_AGE_S * 1000;
   return async (key, stopSignal) => {
     if (!text || Date.now() - at >= maxAge) {
       text = await fetchLiveText(mpdUrl, [signal, stopSignal], 'Manifest');
       at = Date.now();
     }
     const parsed = mpdLiveSegments(text, mpdUrl, key);
-    maxAge = Math.min(10, Math.max(1, parsed.updateSeconds || 2)) * 1000;
+    maxAge = Math.min(DASH_MANIFEST_MAX_AGE_S, Math.max(DASH_MANIFEST_MIN_AGE_S, parsed.updateSeconds || DASH_MANIFEST_DEFAULT_AGE_S)) * 1000;
     return parsed;
   };
 }
