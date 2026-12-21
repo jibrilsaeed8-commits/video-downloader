@@ -12,9 +12,8 @@
  */
 
 import { ignoredCapture } from './media-utils.js';
-import { contentScriptFiles } from './content-scripts.js';
 import { createHub } from './ui-hub.js';
-import { saveSettings, normalizeSettings, onSettingsChanged } from './settings.js';
+import { onSettingsChanged } from './settings.js';
 import { createSettingsCache } from './settings-cache.js';
 import { createBadge } from './badge.js';
 import { createOffscreenClient } from './offscreen-client.js';
@@ -22,6 +21,7 @@ import { createPreviewFrames } from './preview-frames.js';
 import { createTabState } from './tab-state.js';
 import { createCaptureIntake, captureFromMessage } from './capture-intake.js';
 import { createDownloadController, jobHosts } from './download-controller.js';
+import { createPopupHandlers } from './popup-api.js';
 import { createRefererRules } from './referer.js';
 
 // =============================================================================
@@ -144,73 +144,9 @@ onSettingsChanged(() => {
 // Popup requests
 // =============================================================================
 
-async function forceDetect(tabId) {
-  const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => []) || [];
-  await Promise.all(frames.map(async (f) => {
-    try {
-      await chrome.tabs.sendMessage(tabId, { type: 'vdl.rescan' }, { frameId: f.frameId });
-    } catch {
-      // No content script in this frame (opened before the extension
-      // loaded, or a frame we couldn't reach): inject it, which scans.
-      await chrome.scripting.executeScript({
-        target: { tabId, frameIds: [f.frameId] }, files: contentScriptFiles(chrome.runtime.getManifest()),
-      }).catch(() => {});
-    }
-  }));
-  for (const c of tabState.captures(tabId) || []) {
-    const info = tabState.getProbe(c.url);
-    if (c.kind === 'hls' && (!info || !info.ok)) probe(c.url, tabId, true);
-    else if (c.kind === 'dash' && !c.extractor && (!info || !info.ok)) probe(c.url, tabId, true, 'dash', c.pageUrl);
-  }
-  tabChanged(tabId);
-}
-
-/** request type → async handler returning the reply payload */
-const HANDLERS = {
-  async download(m) { return startDownload(m); },
-  async cancel(m) { await queue.cancel(m.jobId); return {}; },
-  async stop(m) { await queue.stop(m.jobId); return {}; },
-  async rename(m) {
-    tabState.rename(m.tabId, m.sourceId, m.name);
-    tabChanged(m.tabId);
-    return {};
-  },
-  async hideSource(m) {
-    tabState.hideSource(m.tabId, m.sourceId);
-    tabChanged(m.tabId);
-    return {};
-  },
-  async thumbBroken(m) {
-    const { sources } = await getTabState(m.tabId);
-    const s = sources.find((x) => x.id === m.sourceId);
-    if (s) requestFrames(m.tabId, [s], true);
-    return {};
-  },
-  async revealHidden(m) {
-    tabState.revealHidden(m.tabId);
-    tabChanged(m.tabId);
-    return {};
-  },
-  async forceDetect(m) { await forceDetect(m.tabId); return {}; },
-  async clearList(m) { clearTab(m.tabId); return {}; },
-  async openFolder() { chrome.downloads.showDefaultFolder(); return {}; },
-  async showFile(m) {
-    const [item] = await chrome.downloads.search({ id: m.downloadId });
-    if (!item || item.exists === false) throw new Error('The file was moved or deleted.');
-    chrome.downloads.show(m.downloadId);
-    return {};
-  },
-  async retry(m) { return { job: await queue.retry(m.historyId) }; },
-  async getHistory() { return { history: await queue.getHistory() }; },
-  async clearHistory() { await queue.clearHistory(); return {}; },
-  async getSettings() { return { settings: await getSettings() }; },
-  async saveSettings(m) {
-    const s = normalizeSettings(m.settings || {});
-    await saveSettings(s);
-    settingsCache.set(s);
-    return { settings: s };
-  },
-};
+const HANDLERS = createPopupHandlers({
+  tabState, queue, probe, requestFrames, startDownload, clearTab, onChange: tabChanged, settingsCache,
+});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const { type } = message || {};
