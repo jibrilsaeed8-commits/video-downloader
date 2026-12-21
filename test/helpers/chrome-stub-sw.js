@@ -92,7 +92,9 @@ export function installChromeStub() {
     },
     scripting: { executeScript: () => later([]) },
     action: {
-      setBadgeText: () => later(),
+      /** tabId → the last badge text set on it */
+      badgeText: {},
+      setBadgeText: ({ tabId, text }) => { chrome.action.badgeText[tabId] = text; return later(); },
       setBadgeBackgroundColor: () => later(),
     },
     downloads: {

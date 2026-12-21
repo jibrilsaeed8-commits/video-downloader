@@ -117,6 +117,7 @@ test('a content-script capture is answered at once, stored, and reaches a subscr
   await until(() => (session['captures:7'] || []).length === 1, 'captures:7 persisted');
   assert.equal(session['captures:7'][0].url, 'https://cdn.example.com/video.mp4');
   await until(() => session['meta:7'], 'meta:7 persisted');
+  await until(() => stub.chrome.action.badgeText[7] === '1', 'badge shows one card');
 
   const [onConnect] = stub.listeners('runtime.onConnect');
   const port = fakePort('ui', popupSender());
