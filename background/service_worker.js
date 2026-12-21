@@ -329,8 +329,8 @@ function forgetTab(tabId, { keepEmptyCaptures }) {
   renameMap.delete(tabId);
   hiddenMap.delete(tabId);
   revealTabs.delete(tabId);
+  if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
   if (keepEmptyCaptures) {
-    if (persistTimers.has(tabId)) clearTimeout(persistTimers.get(tabId));
     session.set({ [`captures:${tabId}`]: [] });
   } else {
     session.remove([`captures:${tabId}`]);
