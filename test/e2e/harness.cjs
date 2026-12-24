@@ -124,7 +124,10 @@ async function start() {
       const popup = await ctx.newPage();
       await popup.setViewportSize({ width: 380, height: 600 });
       popup.on('pageerror', (e) => console.log('     [popup error] ' + e.message));
-      await popup.goto(`${extBase}popup/popup.html?tab=${tabId}`);
+      const url = `${extBase}popup/popup.html?tab=${tabId}`;
+      await popup.goto(url);
+      // On a busy machine Firefox's new tab can still be about:blank here, which also counts as loaded.
+      await popup.waitForFunction((u) => location.href === u && document.readyState === 'complete', url);
       return popup;
     }
     /** Wait for the master card's Download button (pressing "Again" if it shows ✓ Downloaded). */
