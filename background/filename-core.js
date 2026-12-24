@@ -18,7 +18,11 @@ var MAX_NAME_BYTES = 200;
 var utf8 = new TextEncoder();
 
 /** Windows reserved device names (case-insensitive, with or without extension). */
-var RESERVED_NAMES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+var RESERVED_NAMES = /^(con|prn|aux|nul|clock\$|com[0-9]|lpt[0-9])(\..*)?$/i;
+
+/** Neither end of a name may have these: Chromium refuses all three, Firefox a leading dot, and Windows drops trailing dots and spaces. */
+var BAD_START = /^[.~ ]+/;
+var BAD_END = /[.~ ]+$/;
 
 /**
  * The start of `s` that fits both limits, cut between whole letters: never
@@ -62,39 +66,48 @@ function visibleText(s) {
 }
 
 /**
- * Make one path component safe on Windows, macOS and Linux:
- * no invisible characters, forbidden chars → '_', no '..', no trailing dots/spaces, no reserved
- * device names, max MAX_NAME characters and MAX_NAME_BYTES bytes, never
- * empty. When it has to shorten a name, it shortens the part before the extension: callers run names
- * through here more than once, and the extension must survive every pass.
+ * Make one path component safe on Windows, macOS and Linux, and acceptable to
+ * both browsers: no invisible characters, forbidden chars → '_', no '..', no
+ * dots, spaces or '~' at either end, no reserved device names, max MAX_NAME
+ * characters and MAX_NAME_BYTES bytes, never empty. A leading dot that belongs
+ * to a word stays, behind a '_': ".NET Conf" becomes "_.NET Conf". When it has
+ * to shorten a name, it shortens the part before the extension: callers run
+ * names through here more than once, so the extension must survive every pass
+ * and a second pass must change nothing.
  * @param {string} s
  * @returns {string}
  */
 export function sanitizeFilename(s) {
   var clean = visibleText(s)
     .replace(/[<>:"/\\|?*]/g, '_')
-    .replace(/\.\.+/g, '_');
+    .replace(/\.\.+/g, '_')
+    .replace(BAD_END, '')
+    .replace(BAD_START, function (run) { return run.endsWith('.') ? '_.' : ''; });
+  if (RESERVED_NAMES.test(clean)) clean = '_' + clean;
   var ext = (clean.match(/\.[a-z0-9]{1,5}$/i) || [''])[0];
   var stem = clean.slice(0, clean.length - ext.length);
   var kept = fitStart(stem, MAX_NAME - ext.length, MAX_NAME_BYTES - ext.length);
-  var out = (kept.length < stem.length ? kept.replace(/[. ]+$/, '') + ext : clean)
-    .replace(/[. ]+$/, '');
-  if (!out) out = 'video';
-  if (RESERVED_NAMES.test(out)) out = '_' + out;
-  return out;
+  if (kept.length < stem.length) {
+    clean = kept.replace(BAD_END, '') + ext;
+    // "con ~ ~ ~ …" is only a reserved name once its end is gone.
+    if (RESERVED_NAMES.test(clean)) clean = '_' + clean;
+  }
+  return clean || 'video';
 }
 
 /**
  * Sanitise a user-entered subfolder ("Videos\\Clips", "a/../b") into a
  * relative path chrome.downloads accepts. Empty string when nothing is left.
+ * A folder's leading dot or '~' ("~/Videos", ".videos") is dropped: it means
+ * home or hidden, and a path inside the download folder can be neither.
  * @param {string} folder
  * @returns {string}
  */
 export function sanitizeFolder(folder) {
   return visibleText(folder)
     .split(/[\/\\]+/)
-    .map(function (p) { return p.trim(); })
-    .filter(function (p) { return p && p !== '.' && p !== '..'; })
+    .map(function (p) { return p.replace(BAD_START, '').replace(BAD_END, ''); })
+    .filter(Boolean)
     .map(sanitizeFilename)
     .join('/');
 }

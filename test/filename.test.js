@@ -118,3 +118,47 @@ test('what a removed character was hiding is still cleaned', () => {
   assert.equal(sanitizeFilename('\u200b\u200d'), 'video');
   assert.equal(sanitizeFolder('\u200b/a'), 'a');
 });
+
+test('a title that starts with a dot keeps the dot behind a _, and ~ goes from both ends', () => {
+  assert.equal(sanitizeFilename('.NET Conf 2025 Keynote.mp4'), '_.NET Conf 2025 Keynote.mp4');
+  assert.equal(sanitizeFilename('.NET'), '_.NET');
+  assert.equal(sanitizeFilename('\u200e .5 Past Midnight'), '_.5 Past Midnight');
+  assert.equal(sanitizeFilename('~chill~'), 'chill');
+  assert.equal(sanitizeFilename('~ . ~chill ~.'), 'chill');
+  assert.equal(sanitizeFilename('...And Justice'), '_And Justice');
+  assert.equal(sanitizeFilename('.'), 'video');
+  assert.equal(sanitizeFilename('~'), 'video');
+  assert.equal(sanitizeFilename('~con~'), '_con');
+});
+
+test('a subfolder typed the Linux way loses its leading dot or ~', () => {
+  assert.equal(sanitizeFolder('.videos'), 'videos');
+  assert.equal(sanitizeFolder('~/Videos'), 'Videos');
+  assert.equal(sanitizeFolder('~/.local/~clips~/x'), 'local/clips/x');
+  assert.equal(sanitizeFolder('~'), '');
+  assert.equal(sanitizeFolder('./...'), '');
+  assert.equal(joinDownloadPath('~/.videos', '.NET Conf.mp4'), 'videos/_.NET Conf.mp4');
+});
+
+test('shortening never leaves a reserved device name', () => {
+  assert.equal(sanitizeFilename('con' + ' ~'.repeat(100) + 'x.mp4'), '_con.mp4');
+  assert.equal(sanitizeFilename('clock$.mp4'), '_clock$.mp4');
+});
+
+test('cleaning a clean name changes nothing, whatever it was made from', () => {
+  // A small fixed generator, so a failure can be repeated.
+  let seed = 1;
+  const next = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+  const bits = ['.', '~', ' ', '_', 'con', 'nul.', '.mp4', '.x', 'a', 'Я', '日', '🔥', FAMILY, ZWJ, '\u200c', '\u0301', 'नि', '🇫🇷',
+    '\n', '\ufdd0', '\ud83d', '\udd25', '/', '\\', ':', '\u0085', '\ufeff', 'x'.repeat(40), '日'.repeat(30), '.'.repeat(3)];
+  for (let i = 0; i < 20000; i++) {
+    const raw = Array.from({ length: next(14) }, () => bits[next(bits.length)]).join('');
+    const name = sanitizeFilename(raw);
+    const shown = JSON.stringify(raw) + ' → ' + JSON.stringify(name);
+    assert.equal(sanitizeFilename(name), name, 'not stable: ' + shown);
+    assert.ok(Array.from(name).length <= 100 && Buffer.byteLength(name) <= 200, 'too long: ' + shown);
+    assert.doesNotMatch(name, /^[.~\s]|[.~\s]$|[\p{Cc}\p{Cf}\p{Cs}]|^$|^(con|nul)(\.|$)/iu, 'refused: ' + shown);
+    const folder = sanitizeFolder(raw);
+    assert.equal(sanitizeFolder(folder), folder, 'folder not stable: ' + JSON.stringify(raw));
+  }
+});
