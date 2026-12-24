@@ -6,7 +6,9 @@
  * decoded by a <video> element; a blob is same-origin, so the canvas isn't
  * tainted. An MP4/MOV whose index comes after its media data (most camera
  * files) gets the index fetched from there and joined on (mov-head.js); a
- * codec the browser can't decode (ProRes…) goes to ffmpeg while it's free.
+ * codec the browser can't decode (ProRes, or H.264 in some Linux browsers)
+ * goes to ffmpeg while it's free. The index also gives the length and size,
+ * which can be asked for alone, with a much smaller read (fileFacts).
  * HLS: the first segment (plus init segment) is decoded the same way when it
  * is fragmented MP4, else by ffmpeg (MPEG-TS) — only while ffmpeg is
  * free, so a preview never waits behind a download. DASH: the manifest's
@@ -16,7 +18,7 @@
 import { fetchMediaPlaylist, downloadSegments } from './hls-downloader.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { mpdSegments } from './mpd-parser.js';
-import { indexAfterMedia, moovIn, playableHead, movieInfo } from './mov-head.js';
+import { topBoxes, indexAfterMedia, moovIn, playableHead, movieInfo } from './mov-head.js';
 import { rangeHeader, contentRangeStartsAt, readChunks, joinChunks, readCapped } from './http-helpers.js';
 
 /** Frame width in px; the card shows it at 88px (×2 for sharp screens). */
@@ -26,6 +28,8 @@ const JPEG_QUALITY = 0.72;
 const FILE_BYTES = 4 * 1024 * 1024;
 /** Most bytes read for an index that comes after the media data (hours of video fit). */
 const INDEX_BYTES = 8 * 1024 * 1024;
+/** Bytes read first when only a file's length and size are wanted. */
+const FACTS_BYTES = 256 * 1024;
 const TIMEOUT_MS = 20_000;
 /** How far in ffmpeg looks for a frame when the length isn't known, in seconds. */
 const FFMPEG_SEEK = 1;
@@ -63,6 +67,21 @@ async function fileHead(url, signal) {
   const tail = await readRange(url, where.after, INDEX_BYTES, signal).catch(() => null);
   const moov = tail && moovIn(tail);
   return moov ? playableHead(head, where.mdatAt, where.mdatHeader, moov) : head;
+}
+
+/** Length and size from a file's index, reading as little of the file as it can; null when unknown. */
+async function fileFacts(url, signal) {
+  const head = await readPrefix(url, FACTS_BYTES, signal);
+  const info = movieInfo(head);
+  if (info) return info;
+  const cut = topBoxes(head).find((b) => b.type === 'moov'); // starts in `head`, ends after it
+  if (cut) {
+    const end = cut.at + cut.size;
+    return end <= INDEX_BYTES ? movieInfo(await readPrefix(url, end, signal)) : null;
+  }
+  const where = indexAfterMedia(head);
+  const tail = where && await readRange(url, where.after, INDEX_BYTES, signal);
+  return tail ? movieInfo(tail) : null;
 }
 
 function once(target, ok, bad, signal) {
@@ -180,23 +199,33 @@ export async function dashParts(url, key, signal) {
 }
 
 /**
- * @param {{kind: 'file'|'hls'|'dash', url: string, key?: string}} target
+ * @param {{kind: 'file'|'hls'|'dash', url: string, key?: string, factsOnly?: boolean, skipIfBusy?: boolean}} target
+ *        factsOnly: a file's length and size, no picture;
+ *        skipIfBusy: fetch nothing while ffmpeg is in use (a retry after `busy`)
  * @param {() => boolean} ffmpegFree  true when no download is using ffmpeg
- * @returns {Promise<{dataUrl: string|null, width?: number, height?: number, busy?: boolean}>}
- *          width/height: the video's size, when a <video> element decoded it
+ * @returns {Promise<{dataUrl: string|null, duration?: number|null, width?: number|null, height?: number|null, busy?: boolean}>}
+ *          width/height: the video's size, as decoded by a <video> element or
+ *          named in the file's index; duration: from the index. Both are given
+ *          with no picture too. busy: only ffmpeg can make the picture, and a
+ *          download is using it
  */
 export async function grabFrame(target, ffmpegFree) {
+  if (target.skipIfBusy && !ffmpegFree()) return { dataUrl: null, busy: true };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
+    if (target.kind === 'file' && target.factsOnly) {
+      return { ...await fileFacts(target.url, ctrl.signal), dataUrl: null };
+    }
     if (target.kind === 'file') {
       const head = await fileHead(target.url, ctrl.signal);
       // The index also gives the duration and size, for a file the page's own
-      // player couldn't open (ProRes in Firefox). The decoded frame's size wins.
+      // player couldn't open (ProRes in Firefox), even when no picture can be
+      // made now. The decoded frame's size wins.
       const info = movieInfo(head) || { duration: null, width: null, height: null };
       const frame = await frameFromBytes([head], ctrl.signal);
       if (frame) return { ...info, ...frame };
-      if (!ffmpegFree()) return { dataUrl: null, busy: true };
+      if (!ffmpegFree()) return { ...info, dataUrl: null, busy: true };
       return { ...info, dataUrl: await frameWithFfmpeg([head], info.duration) };
     }
     const { parts, fmp4 } = target.kind === 'dash'

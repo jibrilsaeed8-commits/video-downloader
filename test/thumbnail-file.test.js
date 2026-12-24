@@ -71,6 +71,19 @@ afterEach(() => { for (const [k, v] of Object.entries(saved)) globalThis[k] = v;
 const target = (extra = {}) => ({ kind: 'file', url: 'https://v.test/clip.mp4', ...extra });
 const seekOf = (args) => (args.indexOf('-ss') >= 0 && args.indexOf('-ss') < args.indexOf('-i') ? Number(args[args.indexOf('-ss') + 1]) : null);
 
+test('a busy ffmpeg still answers with the length and size read from the index', async () => {
+  file = join(ftyp, index(), box('mdat', filled(100, 9)));
+  assert.deepEqual(await grabFrame(target(), () => false), { ...FACTS, dataUrl: null, busy: true });
+  assert.equal(runs.length, 0);
+});
+
+test('a retry that asks to skip while ffmpeg is busy requests nothing', async () => {
+  file = join(ftyp, index());
+  assert.deepEqual(await grabFrame(target({ skipIfBusy: true }), () => false), { dataUrl: null, busy: true });
+  assert.deepEqual(asked, []);
+  assert.equal((await grabFrame(target({ skipIfBusy: true }), () => true)).dataUrl, 'data:image/jpeg,3');
+});
+
 test('ffmpeg takes its frame a little in, past a black start', async () => {
   file = join(ftyp, index(), box('mdat', filled(100, 9)));
   const r = await grabFrame(target(), () => true);
@@ -93,4 +106,42 @@ test('ffmpeg takes the first frame when the seek gives no picture, by error or s
     assert.equal(r.dataUrl, 'data:image/jpeg,3');
     assert.deepEqual(runs.map(seekOf), [1, null]);
   }
+});
+
+test('no picture either way: the facts are kept', async () => {
+  file = join(ftyp, index());
+  writes = () => false;
+  assert.deepEqual(await grabFrame(target(), () => true), { ...FACTS, dataUrl: null });
+  assert.equal(runs.length, 2);
+});
+
+test('facts only: a small read, nothing decoded', async () => {
+  file = join(ftyp, index(), box('mdat', filled(3000 * KB, 9)));
+  assert.deepEqual(await grabFrame(target({ factsOnly: true }), () => false), { ...FACTS, dataUrl: null });
+  assert.deepEqual(asked, [[0, 256 * KB - 1]]);
+  assert.equal(runs.length, 0);
+});
+
+test('facts only: an index after the media data is read from there', async () => {
+  const media = box('mdat', filled(3000 * KB, 9));
+  file = join(ftyp, media, index());
+  assert.deepEqual(await grabFrame(target({ factsOnly: true }), () => false), { ...FACTS, dataUrl: null });
+  assert.deepEqual(asked.map(([from]) => from), [0, ftyp.length + media.length]);
+});
+
+test('facts only: an index at the start that the small read cuts off is read whole', async () => {
+  const moov = index(400 * KB);
+  file = join(ftyp, moov, box('mdat', filled(3000 * KB, 9)));
+  for (const answersRange of [true, false]) {
+    ranges = answersRange;
+    asked = [];
+    assert.deepEqual(await grabFrame(target({ factsOnly: true }), () => false), { ...FACTS, dataUrl: null });
+    assert.deepEqual(asked, [[0, 256 * KB - 1], [0, ftyp.length + moov.length - 1]]);
+  }
+});
+
+test('facts only: a file that is not MP4/MOV is read once, for nothing', async () => {
+  file = filled(3000 * KB, 9);
+  assert.deepEqual(await grabFrame(target({ factsOnly: true }), () => false), { dataUrl: null });
+  assert.equal(asked.length, 1);
 });
