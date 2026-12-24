@@ -151,3 +151,55 @@ test('no picture: the facts are stored, and the card is not asked for again', as
   assert.equal(t.state.sources[0].duration, 30);
   assert.equal(sent.length, 1);
 });
+
+test('a broken thumbnail: the picture follows the job too, though only the first request was forced', async () => {
+  let busy = true;
+  answer = (m) => (busy && !m.factsOnly ? { ok: true, dataUrl: null, busy: true } : { ok: true, dataUrl: m.factsOnly ? null : PICTURE });
+  const t = tab([cap({ url: URL_, thumbnail: thumb, duration: 30, width: 1280, height: 720 })]);
+  t.frames.requestFrames(1, t.build().sources, true); // the popup says so once
+  await sleep(5);
+  t.open(); // any popup update while the job runs
+  await sleep(5);
+  assert.deepEqual(sent.map((m) => Boolean(m.skipIfBusy)), [false, true]);
+  busy = false;
+  jobEnds();
+  await sleep(5);
+  assert.equal(t.state.sources[0].frame, PICTURE);
+  const after = [sent.length, t.changes];
+  jobEnds(); // nothing waits any more
+  await sleep(5);
+  assert.deepEqual([sent.length, t.changes], after);
+});
+
+test('a card that got a site thumbnail while its picture waited asks for none', async () => {
+  answer = () => ({ ok: true, dataUrl: null, busy: true });
+  const t = tab([cap({ url: URL_, duration: 30, width: 1280, height: 720 })]);
+  t.open();
+  await sleep(5);
+  t.captures[0].thumbnail = thumb;
+  jobEnds();
+  jobEnds();
+  await sleep(5);
+  assert.deepEqual([sent.length, t.changes], [1, 1]); // the first refresh found nothing to wait for
+});
+
+test('another tab reloading does not lose a waiting picture; a tab whose captures are gone is not refreshed', async () => {
+  let busy = true;
+  answer = () => (busy ? { ok: true, dataUrl: null, busy: true } : { ok: true, dataUrl: PICTURE });
+  const t = tab([cap({ url: URL_ })]);
+  t.open();
+  await sleep(5);
+  t.frames.forgetTried(); // some other tab was cleared
+  busy = false;
+  jobEnds();
+  await sleep(5);
+  assert.equal(t.state.sources[0].frame, PICTURE);
+
+  busy = true;
+  const closed = tab([cap({ url: URL_ })]);
+  closed.open();
+  await sleep(5);
+  closed.captures = [];
+  jobEnds();
+  assert.equal(closed.changes, 0);
+});

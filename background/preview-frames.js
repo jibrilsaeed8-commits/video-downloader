@@ -30,7 +30,11 @@ function wantsFacts(source, e) {
 export function createPreviewFrames({ ensureOffscreen, maybeCloseOffscreen, findCapture, persist, onChange }) {
   /** Capture URLs already tried (dedupKey); a failure isn't retried. */
   const frameTried = new Set();
-  /** Captures whose picture waits for a download to finish with ffmpeg: dedupKey → tabId. */
+  /**
+   * Captures whose picture waits for a download to finish with ffmpeg:
+   * dedupKey → { tabId, force }. `force` is kept because the popup reports a
+   * broken thumbnail only once.
+   */
   const waiting = new Map();
   let listening = false;
   let frameChain = Promise.resolve();
@@ -47,17 +51,19 @@ export function createPreviewFrames({ ensureOffscreen, maybeCloseOffscreen, find
       const key = dedupKey(target.captureUrl);
       const e = findCapture(tabId, key);
       if (e && e.unplayable && e.shortDuration) keepShortDuration(tabId, e);
-      const wantsFrame = !s.frame && (!s.thumbnail || force) && !frameTried.has(key);
+      const forced = force || Boolean(waiting.get(key)?.force);
+      if (s.frame || (s.thumbnail && !forced)) waiting.delete(key); // it has its picture by now
+      const wantsFrame = !s.frame && (!s.thumbnail || forced) && !frameTried.has(key);
       const factsOnly = !wantsFrame && wantsFacts(s, e);
       if (!wantsFrame && !factsOnly) continue;
       if (wantsFrame) frameTried.add(key);
       // Kept on the capture, not in memory: one try per file even when the worker restarts.
       if (e && s.kind === 'file' && !e.factsTried) { e.factsTried = true; persist(tabId); }
-      frameChain = frameChain.then(() => grabFrameFor(tabId, target, key, factsOnly)).catch(() => {});
+      frameChain = frameChain.then(() => grabFrameFor(tabId, target, key, factsOnly, forced)).catch(() => {});
     }
   }
 
-  async function grabFrameFor(tabId, target, key, factsOnly) {
+  async function grabFrameFor(tabId, target, key, factsOnly, force) {
     await ensureOffscreen();
     const reply = await chrome.runtime.sendMessage({
       type: 'thumb.grab', kind: target.kind, url: target.url, key: target.key,
@@ -67,7 +73,7 @@ export function createPreviewFrames({ ensureOffscreen, maybeCloseOffscreen, find
     if (reply && reply.busy) {
       // ffmpeg busy: the next popup update retries, and so does the end of the job.
       frameTried.delete(key);
-      waiting.set(key, tabId);
+      waiting.set(key, { tabId, force });
       listenForJobEnd();
     } else if (!factsOnly) waiting.delete(key);
     const e = findCapture(tabId, key);
@@ -113,6 +119,11 @@ export function createPreviewFrames({ ensureOffscreen, maybeCloseOffscreen, find
     store(tabId, e, { duration: seconds }, false);
   }
 
+  /** Drop the waiting pictures whose capture is gone (the tab closed, or loaded another page). */
+  function dropGone() {
+    for (const [key, { tabId }] of waiting) if (!findCapture(tabId, key)) waiting.delete(key);
+  }
+
   /**
    * Refresh the tabs with a waiting picture when an offscreen job ends; the
    * ones with an open popup then ask again. Added only once something waits:
@@ -124,14 +135,15 @@ export function createPreviewFrames({ ensureOffscreen, maybeCloseOffscreen, find
     chrome.runtime.onMessage.addListener((message, sender) => {
       if (!message || message.type !== 'hls.finished') return false;
       if (sender.tab || sender.url !== chrome.runtime.getURL('offscreen/offscreen.html')) return false;
-      for (const tabId of new Set(waiting.values())) onChange(tabId);
+      dropGone();
+      for (const tabId of new Set([...waiting.values()].map((w) => w.tabId))) onChange(tabId);
       return false;
     });
   }
 
   return {
     requestFrames,
-    /** Try every capture again (a page reloaded). */
-    forgetTried() { frameTried.clear(); waiting.clear(); },
+    /** Try every capture again (a page reloaded, its captures already cleared). Other tabs' pictures keep waiting. */
+    forgetTried() { frameTried.clear(); dropGone(); },
   };
 }
