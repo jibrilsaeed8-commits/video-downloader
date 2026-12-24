@@ -15,11 +15,15 @@ module.exports = (env) => {
         await waitFor(async () => /Downloaded|failed|Retry/i.test(await text()), 60000, kind + ' to end');
         expect(/Downloaded/.test(await text()), kind + ' card says "' + (await text()).replace(/\s+/g, ' ') + '"');
 
-        // The browser's own record: Playwright stores Chromium's files under names of its own.
         const [item] = (await sw.evaluate(async () => (await chrome.downloads.search({}))
           .map((d) => ({ id: d.id, state: d.state, filename: d.filename })))).filter((d) => !known.includes(d.id));
         known.push(item.id);
-        const name = item.filename.split(/[\\/]/).pop();
+        // Under Playwright, Chromium still checks the name asked for, but stores
+        // the file under a random one, and its own record says so too. There,
+        // take the name the browser accepted from the extension's history.
+        const saved = item.filename.split(/[\\/]/).pop();
+        const [{ filename: asked }] = await sw.evaluate(async () => (await chrome.storage.local.get('history')).history);
+        const name = /^[0-9a-f-]{36}$/.test(saved) ? asked : saved;
         const shown = kind + ' saved as "' + name + '"';
         console.log('     ' + shown + ', ' + Buffer.byteLength(name) + ' bytes');
         expect(item.state === 'complete', shown + ', state ' + item.state);
