@@ -52,7 +52,7 @@ function findPlaywrightChromium(platform, env, home, exists, readdir) {
     .sort((a, b) => parseInt(b.split('-')[1], 10) - parseInt(a.split('-')[1], 10));
   for (const d of dirs) {
     for (const rel of ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-linux/chrome', 'chrome-linux64/chrome',
-      'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
+      'chrome-linux-arm64/chrome', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
       const p = `${root}/${d}/${rel}`;
       if (exists(p)) return p;
     }
@@ -88,4 +88,14 @@ function findBrowser(choice, opts = {}) {
   return { exe: want, name, engine: /firefox/i.test(name) ? 'gecko' : 'chromium' };
 }
 
-module.exports = { findBrowser };
+/**
+ * Whether this browser is a Snap, which has a private /tmp. Ubuntu's own
+ * /usr/bin/firefox and /usr/bin/chromium-browser are scripts that start one.
+ */
+function isSnap(exe, readFile = fs.readFileSync) {
+  if (exe.startsWith('/snap/')) return true;
+  if (!exe.startsWith('/usr/bin/')) return false;
+  try { return readFile(exe).subarray(0, 4096).includes('/snap/bin/'); } catch { return false; }
+}
+
+module.exports = { findBrowser, isSnap };
