@@ -14,3 +14,10 @@ stub.chrome.storage.session.data['captures:3'] = [{
   contentLength: null, foundAt: 1, pageUrl: null, pageTitle: null, source: 'network', extractor: false,
   thumbnail: 'https://cdn.example.com/old.jpg',
 }];
+
+/**
+ * True once any promise callback has run since this module evaluated. Still
+ * false in a module that evaluates later in the same synchronous step.
+ */
+export let microtaskRan = false;
+queueMicrotask(() => { microtaskRan = true; });
