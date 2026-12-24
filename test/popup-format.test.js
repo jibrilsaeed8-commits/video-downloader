@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction, recordingParts, optionUrl, needsConfirm } from '../popup/format.js';
+import { humanSize, optionLabel, formatDuration, sizeLabel, progressText, progressFraction, recordingParts, optionUrl, needsConfirm, maxPopupHeight } from '../popup/format.js';
 
 test('humanSize', () => {
   assert.equal(humanSize(1536), '1.5 KB');
@@ -135,4 +135,14 @@ test('needsConfirm: very large stream downloads ask first, HLS and DASH alike; l
   assert.equal(needsConfirm({ kind: 'hls' }, { bitrateKbps: 8000, sizeBytes: 900 * 1024 ** 2 }), false);
   assert.equal(needsConfirm({ kind: 'hls', live: true }, big), false);
   assert.equal(needsConfirm({ kind: 'file' }, big), false); // saved by the browser, not in memory
+});
+
+test('maxPopupHeight: full height on a normal screen, less on a short one, never tiny', () => {
+  assert.equal(maxPopupHeight(1040), 600);
+  assert.equal(maxPopupHeight(720), 600);
+  assert.equal(maxPopupHeight(688), 600); // 720 with a 32px desktop bar
+  assert.equal(maxPopupHeight(540), 460); // 1080p at 200%: what the browser gives
+  assert.equal(maxPopupHeight(320), 300);
+  assert.equal(maxPopupHeight(0), 600); // the screen's size is not known
+  assert.equal(maxPopupHeight(undefined), 600);
 });

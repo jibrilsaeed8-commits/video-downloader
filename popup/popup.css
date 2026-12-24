@@ -36,7 +36,7 @@
 
 html, body { width: 380px; }
 body {
-  max-height: 600px;
+  max-height: 600px; /* main.js lowers it on a short screen */
   display: flex;
   flex-direction: column;
   background: var(--bg);

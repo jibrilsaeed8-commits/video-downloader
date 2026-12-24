@@ -10,6 +10,7 @@ import { renderStrip } from './strip.js';
 import { closeIfDetached, closePopover } from './popover.js';
 import { ACTIVE, keepCard } from './keep-card.js';
 import { fillIcons } from './icons.js';
+import { maxPopupHeight } from './format.js';
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -270,6 +271,9 @@ async function showView(name) {
 
 async function init() {
   fillIcons(document);
+  // CSS can't do this: a popup is sized by its content, so 100vh in it is the
+  // height it happens to have now, not the room on the screen.
+  document.body.style.maxHeight = maxPopupHeight(screen.availHeight) + 'px';
   const override = new URLSearchParams(location.search).get('tab');
   if (override) {
     state.tabId = parseInt(override, 10);
