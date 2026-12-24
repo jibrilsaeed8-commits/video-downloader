@@ -1,4 +1,5 @@
 # Backlog small fixes — design (short)
+Status: implemented (merged to master).
 
 Date: 2026-12-13 · Size: small change · Items 3 + 4 of `docs/BACKLOG.md`
 

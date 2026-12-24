@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { withFfmpeg } from '../offscreen/ffmpeg-lock.js';
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
+import { tick } from './helpers/async.js';
 
 test('holders run one at a time, in order', async () => {
   const log = [];

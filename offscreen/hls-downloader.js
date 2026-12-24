@@ -7,9 +7,13 @@
  * they go (memory, ffmpeg FS…). Nothing here keeps a copy.
  */
 
-'use strict';
-
 import { parseM3U8 } from './m3u8-parser.js';
+import { abortError, isAbort, throwIfAborted } from './abort.js';
+import { rangeHeader } from './http-helpers.js';
+
+/** Segments fetched at once when the caller doesn't say, and the most it may ask for. */
+export const DEFAULT_CONCURRENCY = 4;
+const MAX_CONCURRENCY = 16;
 
 /** HTTP statuses worth retrying; other 4xx fail immediately. */
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -34,18 +38,8 @@ function sleep(ms, signal) {
   });
 }
 
-function abortError() {
-  const e = new Error('cancelled');
-  e.name = 'AbortError';
-  return e;
-}
-
-export function isAbort(err) {
-  return !!err && (err.name === 'AbortError' || err.message === 'cancelled');
-}
-
 /** A request that gets no answer and no data for this long is given up and retried. */
-export const STALL_MS = 30000;
+const STALL_MS = 30000;
 
 class StallError extends Error {
   constructor(what) { super(what + ' stalled: no data for a while'); }
@@ -109,7 +103,7 @@ export async function fetchBytes(url, init, opts = {}) {
   const signal = init && init.signal;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    if (signal && signal.aborted) throw abortError();
+    throwIfAborted(signal);
     try {
       const { resp, buf } = await fetchOnce(url, init, stallMs, what);
       if (resp.ok) return buf;
@@ -150,7 +144,7 @@ export async function fetchMediaPlaylist(url, signal) {
  * @param {(byteCount: number) => void} [o.onFetched]  called after each segment
  * @param {number} [o.retries]
  */
-export async function downloadSegments({ segments, concurrency = 4, signal, onSegment, onFetched, retries = 3 }) {
+export async function downloadSegments({ segments, concurrency = DEFAULT_CONCURRENCY, signal, onSegment, onFetched, retries = 3 }) {
   const total = segments.length;
   if (total === 0) return;
 
@@ -158,7 +152,7 @@ export async function downloadSegments({ segments, concurrency = 4, signal, onSe
   const ctrl = new AbortController();
   const onOuterAbort = () => ctrl.abort();
   if (signal) {
-    if (signal.aborted) throw abortError();
+    throwIfAborted(signal);
     signal.addEventListener('abort', onOuterAbort, { once: true });
   }
 
@@ -171,8 +165,7 @@ export async function downloadSegments({ segments, concurrency = 4, signal, onSe
       const seg = segments[idx];
       const headers = {};
       if (seg.byteRange) {
-        const end = seg.byteRange.offset + seg.byteRange.length - 1;
-        headers['Range'] = 'bytes=' + seg.byteRange.offset + '-' + end;
+        headers['Range'] = rangeHeader(seg.byteRange.offset, seg.byteRange.length);
       }
       try {
         const buf = await fetchBytes(
@@ -192,7 +185,7 @@ export async function downloadSegments({ segments, concurrency = 4, signal, onSe
     }
   };
 
-  const n = Math.max(1, Math.min(concurrency | 0 || 4, 16));
+  const n = Math.max(1, Math.min(concurrency | 0 || DEFAULT_CONCURRENCY, MAX_CONCURRENCY));
   const workers = [];
   for (let w = 0; w < n; w++) workers.push(worker());
   try {

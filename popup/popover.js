@@ -17,10 +17,6 @@ export function closePopover() {
   if (onClose) onClose();
 }
 
-export function isOpenFor(anchor) {
-  return !!current && current.anchor === anchor;
-}
-
 /**
  * @param {HTMLElement} anchor
  * @param {HTMLElement} el      the popover element (class "pop")
@@ -86,4 +82,12 @@ export function h(tag, props, ...children) {
     el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
   }
   return el;
+}
+
+/** Small thumbnail for a list row; a blank box when there is none or it fails to load. */
+export function miniThumb(url) {
+  if (!url) return h('div', { class: 'mini' });
+  const img = h('img', { class: 'mini', src: url, alt: '', referrerpolicy: 'no-referrer' });
+  img.addEventListener('error', () => img.replaceWith(h('div', { class: 'mini' })));
+  return img;
 }

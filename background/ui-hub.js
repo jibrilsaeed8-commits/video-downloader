@@ -71,10 +71,5 @@ export function createHub({ getTabState, listJobs }) {
     for (const tabId of new Set(ports.values())) tabChanged(tabId);
   }
 
-  /** Tabs that currently have a popup open. */
-  function watchedTabs() {
-    return new Set(ports.values());
-  }
-
-  return { subscribe, tabChanged, jobChanged, settingsChanged, watchedTabs, portCount: () => ports.size };
+  return { subscribe, tabChanged, jobChanged, settingsChanged, portCount: () => ports.size };
 }

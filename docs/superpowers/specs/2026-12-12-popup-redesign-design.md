@@ -1,6 +1,7 @@
 # Popup redesign — design
+Status: implemented (merged to master).
 
-Date: 2026-12-12 · Status: draft for approval (builder check done) · Version target: 0.2.0
+Date: 2026-12-12 · Version target: 0.2.0
 
 ## Why
 

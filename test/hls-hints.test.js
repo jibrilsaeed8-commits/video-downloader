@@ -47,3 +47,16 @@ test('a long unquoted run of URLs with no playlist is scanned in linear time', (
 test('in a run of joined URLs, the playlist starts at its own scheme', () => {
   assert.deepEqual([...find('"https://a.test/x.mp4,https://b.test/y.m3u8"')], ['https://b.test/y.m3u8']);
 });
+
+test('scanScripts reads only inline scripts that mention a playlist', () => {
+  const scripts = [
+    { textContent: 'var a = 1;' },
+    { textContent: 'var v = "https:\\/\\/cdn.test\\/a\\/master.m3u8?t=1";' },
+  ];
+  const sandbox = { document: { querySelectorAll: (sel) => (sel === 'script:not([src])' ? scripts : []) } };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(new URL('../content/hls-hints.js', import.meta.url), 'utf8'), sandbox);
+  assert.deepEqual([...sandbox.vdlScanScripts()], ['https://cdn.test/a/master.m3u8?t=1']);
+  scripts.length = 0;
+  assert.deepEqual([...sandbox.vdlScanScripts()], []);
+});

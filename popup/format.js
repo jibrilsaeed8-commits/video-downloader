@@ -99,18 +99,10 @@ export function recordingParts(job, now = Date.now(), prev = null) {
   return { saving: false, seconds, time, meta };
 }
 
-/** "● Recording 12:34 · 210 MB · part 2", or "Saving recording · 12:34" after Stop. */
-function recordingText(job, now) {
-  const r = recordingParts(job, now);
-  if (r.saving) return 'Saving recording · ' + r.time;
-  return '● Recording ' + r.time + (r.meta ? ' · ' + r.meta : '');
-}
-
 /** Text under a card's progress bar. */
-export function progressText(job, now = Date.now()) {
+export function progressText(job) {
   const p = job.progress || {};
   switch (job.state) {
-    case 'recording': return recordingText(job, now);
     case 'queued': return 'Waiting…';
     case 'muxing': {
       if (!(job.option && job.option.mp3Kbps)) return 'Muxing…';

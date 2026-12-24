@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRecorder, deadlineSignal } from '../offscreen/live-recorder.js';
+import { sleep } from './helpers/async.js';
 
 /**
  * A fake live stream: piece i (4 s) appears at t = i * 4 s; the window lists
@@ -152,7 +153,7 @@ test('a dead audio playlist does not stop parts being cut', async () => {
 
 test('deadlineSignal aborts after the deadline, or with its parent', async () => {
   const d = deadlineSignal(null, 20);
-  await new Promise((r) => setTimeout(r, 40));
+  await sleep(40);
   assert.equal(d.signal.aborted, true);
   const parent = new AbortController();
   const e = deadlineSignal(parent.signal, 10_000);
@@ -161,7 +162,7 @@ test('deadlineSignal aborts after the deadline, or with its parent', async () =>
   e.clear();
   const f = deadlineSignal(null, 10);
   f.clear();
-  await new Promise((r) => setTimeout(r, 30));
+  await sleep(30);
   assert.equal(f.signal.aborted, false);
 });
 

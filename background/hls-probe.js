@@ -5,9 +5,10 @@
 
 import { parseM3U8 } from '../offscreen/m3u8-parser.js';
 import { movieInfo } from '../offscreen/mov-head.js';
+import { rangeHeader, readCapped } from '../offscreen/http-helpers.js';
 
 /** A probe gives up on a server that doesn't answer in this long. */
-export const PROBE_TIMEOUT_MS = 20000;
+export const PROBE_TIMEOUT_MS = 20_000;
 /** An init segment with no byte range is read from its start, this far. */
 const INIT_PROBE_BYTES = 64 * 1024;
 /** Never read more of an init than this, even if the server ignores Range. */
@@ -17,29 +18,6 @@ async function fetchText(url, fetchImpl, timeoutMs) {
   const resp = await fetchImpl(url, { credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) });
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
   return resp.text();
-}
-
-/** Up to `max` bytes of a response body; the rest is not downloaded. */
-async function readCapped(resp, max) {
-  const reader = resp.body.getReader();
-  const chunks = [];
-  let n = 0;
-  while (n < max) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    n += value.length;
-  }
-  reader.cancel().catch(() => {});
-  const out = new Uint8Array(Math.min(n, max));
-  let at = 0;
-  for (const c of chunks) {
-    const part = c.subarray(0, out.length - at);
-    out.set(part, at);
-    at += part.length;
-    if (at >= out.length) break;
-  }
-  return out;
 }
 
 /**
@@ -58,7 +36,7 @@ async function initFacts(parsed, fetchImpl, timeoutMs) {
   if (!init) return facts;
   try {
     const br = init.byteRange;
-    const range = br ? `bytes=${br.offset}-${br.offset + br.length - 1}` : `bytes=0-${INIT_PROBE_BYTES - 1}`;
+    const range = br ? rangeHeader(br.offset, br.length) : rangeHeader(0, INIT_PROBE_BYTES);
     const resp = await fetchImpl(init.url, { credentials: 'omit', headers: { Range: range }, signal: AbortSignal.timeout(timeoutMs) });
     if (!resp.ok) return facts;
     const bytes = await readCapped(resp, Math.min(br ? br.length : INIT_PROBE_BYTES, INIT_MAX_BYTES));

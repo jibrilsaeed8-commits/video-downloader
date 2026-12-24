@@ -63,6 +63,7 @@
         "*://*.youtube.com/*"
       ],
       "js": [
+        "content/extractor-util.js",
         "content/youtube.js"
       ],
       "run_at": "document_idle"
@@ -85,6 +86,7 @@
         "*://player.vimeo.com/*"
       ],
       "js": [
+        "content/extractor-util.js",
         "content/vimeo.js"
       ],
       "run_at": "document_idle",

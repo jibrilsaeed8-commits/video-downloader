@@ -48,6 +48,24 @@
     return found;
   }
 
-  findM3u8Urls.MAX_SCAN_CHARS = MAX_SCAN_CHARS;
+  /**
+   * Playlist URLs named in the page's inline scripts. Only scripts that
+   * mention .m3u8 are read, and only up to MAX_SCAN_CHARS of them.
+   * @returns {string[]}
+   */
+  function scanScripts() {
+    const parts = [];
+    let length = 0;
+    for (const s of document.querySelectorAll('script:not([src])')) {
+      if (length >= MAX_SCAN_CHARS) break;
+      const t = s.textContent || '';
+      if (!/\.m3u8/i.test(t)) continue;
+      parts.push(t);
+      length += t.length;
+    }
+    return parts.length ? findM3u8Urls(parts.join('\n')) : [];
+  }
+
   globalThis.vdlFindM3u8Urls = findM3u8Urls;
+  globalThis.vdlScanScripts = scanScripts;
 })();
