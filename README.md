@@ -43,7 +43,12 @@ Works on Windows and Linux. On 2026-12-24 both suites passed on Ubuntu 24.04: al
 
 ### 1. Get the source
 
-Use a local clone or a copy of the `video-download-extension` folder. The folder you load is the one that holds `manifest.json`.
+```sh
+git clone https://github.com/jibrilsaeed8-commits/video-downloader.git
+cd video-downloader
+```
+
+The folder you load is the one that holds `manifest.json`.
 
 ### 2. Download ffmpeg.wasm vendor files
 
@@ -64,7 +69,7 @@ In Chrome or Edge:
 
 1. Open `chrome://extensions` (`edge://extensions` in Edge).
 2. Enable **Developer mode** (toggle in the top-right corner).
-3. Click **Load unpacked** and select the `video-download-extension` folder.
+3. Click **Load unpacked** and select the `video-downloader` folder.
 4. The Video Downloader icon appears in the toolbar.
 
 In Firefox:
