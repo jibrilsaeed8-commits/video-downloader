@@ -32,7 +32,6 @@ export function createLive(ctx) {
     }
   }
 
-  // ---------------------------------------------------------------- live
   async function stop(jobId) {
     const job = await getJob(jobId);
     if (!job || job.kind !== 'live' || job.state !== 'recording') return;

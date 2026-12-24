@@ -1,13 +1,10 @@
 /**
  * queue-offscreen-hosts.js — remembers hosts whose direct files only
- * downloaded through the offscreen fetch.
+ * downloaded through the offscreen fetch (session storage). A browser download
+ * can't send the site's Referer (session rules don't reach chrome.downloads),
+ * so their next file skips that doomed try.
  */
 
-/**
- * Hosts whose files only downloaded through the offscreen fetch (session
- * storage). A browser download can't send the site's Referer (session rules
- * don't reach chrome.downloads), so their next file skips that doomed try.
- */
 const OFFSCREEN_HOSTS_KEY = 'offscreenHosts';
 const OFFSCREEN_HOSTS_CAP = 50;
 
