@@ -5,12 +5,13 @@ already done is in the git log.
 
 ## Planned features
 
-Next: Linux (below), after the browser store steps that are still open.
+Next: the browser store steps that are still open, then what is left of Linux
+(both below).
 
 ### Browsers and Linux
 
 The extension runs on Chrome, Edge and Firefox (see the README's supported
-browsers table), tested on Windows only. Opera is not tested: the owner won't
+browsers table), tested on Windows and on Ubuntu 24.04. Opera is not tested: the owner won't
 install it. The build still writes `dist/opera` and the e2e run still accepts
 `E2E_BROWSER=opera`.
 
@@ -28,45 +29,17 @@ install it. The build still writes `dist/opera` and the e2e run still accepts
   128).
 
 **Open: Linux**
-- The extension has no Windows-only code: download paths use `/`, filenames are
-  sanitised for the strictest system (Windows) and stay valid on Linux. What
-  needs work is testing and setup.
-- Run the unit and e2e suites on Linux (Ubuntu): the e2e harness already looks
-  in `~/.cache/ms-playwright`. It needs `ffmpeg` and `ffprobe` with libx264 and
-  AAC on the PATH, and headless Chromium may need `--no-sandbox` in containers.
-- *Check* Snap and Flatpak browsers (Ubuntu's Chromium and Firefox are Snaps):
-  their sandboxes limit where downloads may be saved, so test the download
-  folder setting and the "Saving recording" path there.
-- Notifications through the desktop's notification service: check they appear
-  and that clicking one opens the file.
-- Add a `.gitattributes` with `* text=auto eol=lf`, so a checkout on Linux and
-  Windows gives the same line endings (git warns about CRLF on Windows today).
-- Optional: a CI job (GitHub Actions on `ubuntu-latest`) that runs both suites,
-  once the repository has a remote.
-- *In progress 2026-12-14, on branch `linux` (not merged):*
-  - Done: `.gitattributes` (`* text=auto eol=lf`; the repository already held
-    LF, so no file changed). `test/linux/` holds a Dockerfile (Playwright's
-    Ubuntu 24.04 image `mcr.microsoft.com/playwright:v1.66.0-noble`, plus
-    ffmpeg and Firefox from Mozilla's apt repository) and `run.sh` (unit
-    suite, then e2e in Chromium and in Firefox). `npm run test:linux` builds
-    the image and runs it with the repository mounted at `/ext`.
-  - Not run yet: Docker Desktop on the dev PC won't start. Its backend exits
-    with `remove ...\AppData\Local\Docker\run\dockerInference: The file
-    cannot be accessed by the system`, also for a socket file it had just
-    made, so Windows' Unix-socket support itself is stuck (Error 1920 on
-    every delete, also with fsutil). Two folders were renamed while trying:
-    `%LOCALAPPDATA%\Docker\run-stale` and
-    `%LOCALAPPDATA%\docker-secrets-engine-stale`. Docker's data disk
-    (`docker_data.vhdx`) is still there.
-  - Next: restart Windows; delete the broken `Docker\run\dockerInference`
-    file and both `-stale` folders; start Docker Desktop; run
-    `npm run test:linux` (first run downloads the image, about 1-2 GB, plus
-    ffmpeg and Firefox). If Docker still fails after a restart, use a plain
-    WSL Ubuntu instead (`wsl --install -d Ubuntu-24.04`, about 400 MB; it asks
-    for a Linux user name and password) and run `test/linux/run.sh` there
-    after installing Node, ffmpeg, Firefox and Playwright's Chromium.
-  - Still manual, on a real Linux desktop: Snap/Flatpak download folders and
-    desktop notifications (both above).
+
+Both suites pass on Ubuntu 24.04 (`test/linux/`, see the README's Tests
+section). What they can't show still needs a real Linux desktop:
+- *Check* Snap and Flatpak browsers. Their sandboxes limit where downloads may
+  be saved, so test the download folder setting and the "Saving recording" path
+  there, and load the add-on the way the README's Linux section says.
+- *Check* notifications: that they appear through the desktop's notification
+  service, and that clicking one opens the file.
+- Optional: a CI job (GitHub Actions on `ubuntu-latest`) that runs
+  `test/linux/setup-ubuntu.sh` and `test/linux/run.sh`, once the repository has
+  a remote.
 
 ## Code review and refactoring (2026-12-13)
 
