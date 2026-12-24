@@ -45,8 +45,25 @@ function fitStart(s, maxChars, maxBytes) {
 }
 
 /**
+ * Leave only characters both browsers accept in a name: they refuse the whole
+ * download over one control or format character, such as the joiner inside a
+ * family emoji, the half-space in Persian or a right-to-left mark. Whitespace
+ * goes first, or a line break would vanish and join two words. What this
+ * removes may have been hiding a dot, a space or a reserved name, so every
+ * other check has to run after it.
+ */
+function visibleText(s) {
+  return String(s == null ? '' : s)
+    .replace(/\p{White_Space}+/gu, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .replace(/[\p{Noncharacter_Code_Point}\p{Cs}]/gu, '_')
+    .replace(/ +/g, ' ')
+    .trim();
+}
+
+/**
  * Make one path component safe on Windows, macOS and Linux:
- * forbidden chars → '_', no '..', no trailing dots/spaces, no reserved
+ * no invisible characters, forbidden chars → '_', no '..', no trailing dots/spaces, no reserved
  * device names, max MAX_NAME characters and MAX_NAME_BYTES bytes, never
  * empty. When it has to shorten a name, it shortens the part before the extension: callers run names
  * through here more than once, and the extension must survive every pass.
@@ -54,11 +71,9 @@ function fitStart(s, maxChars, maxBytes) {
  * @returns {string}
  */
 export function sanitizeFilename(s) {
-  var clean = String(s == null ? '' : s)
-    .replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_')
-    .replace(/\.\.+/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim();
+  var clean = visibleText(s)
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .replace(/\.\.+/g, '_');
   var ext = (clean.match(/\.[a-z0-9]{1,5}$/i) || [''])[0];
   var stem = clean.slice(0, clean.length - ext.length);
   var kept = fitStart(stem, MAX_NAME - ext.length, MAX_NAME_BYTES - ext.length);
@@ -76,7 +91,7 @@ export function sanitizeFilename(s) {
  * @returns {string}
  */
 export function sanitizeFolder(folder) {
-  return String(folder == null ? '' : folder)
+  return visibleText(folder)
     .split(/[\/\\]+/)
     .map(function (p) { return p.trim(); })
     .filter(function (p) { return p && p !== '.' && p !== '..'; })

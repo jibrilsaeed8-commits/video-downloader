@@ -89,3 +89,32 @@ test('cleaning a folder path limits each part on its own', () => {
   assert.equal(parts.length, 2);
   for (const p of parts) assert.ok(Buffer.byteLength(p) <= 200 && Buffer.byteLength(p) > 190);
 });
+
+// ---- characters the browsers refuse ---------------------------------------------
+
+test('invisible characters are removed: both browsers refuse a name that has one', () => {
+  assert.equal(sanitizeFilename('Family ' + FAMILY + ' vlog.mp4'), 'Family 👨👩👧👦 vlog.mp4');
+  assert.equal(sanitizeFilename('می\u200cخواهم'), 'میخواهم');
+  assert.equal(sanitizeFilename('\u200f\u200eabc\u202c'), 'abc');
+  assert.equal(sanitizeFilename('a\u200bb\u00adc\ufeffd\u2060e'), 'abcde');
+  assert.equal(sanitizeFilename('a\u0007b\u0091c\u007fd'), 'abcd');
+});
+
+test('line breaks, tabs and wide spaces become one space, not nothing', () => {
+  assert.equal(sanitizeFilename('Part\none\r\n\ttwo\u0085three\u3000four\u00a0five\u2028six'), 'Part one two three four five six');
+  assert.equal(sanitizeFilename('a \u200b b'), 'a b', 'spaces around a removed character are joined');
+});
+
+test('noncharacters and half emoji become _', () => {
+  assert.equal(sanitizeFilename('a\ufdd0b\uffffc\u{1fffe}d'), 'a_b_c_d');
+  assert.equal(sanitizeFilename('a\ud83db'), 'a_b');
+  assert.equal(sanitizeFilename('a\udd25b'), 'a_b');
+});
+
+test('what a removed character was hiding is still cleaned', () => {
+  assert.equal(sanitizeFilename('title.\u200b \u200e'), 'title');
+  assert.equal(sanitizeFilename('co\u200bn'), '_con');
+  assert.equal(sanitizeFilename('a.\u200d.b'), 'a_b');
+  assert.equal(sanitizeFilename('\u200b\u200d'), 'video');
+  assert.equal(sanitizeFolder('\u200b/a'), 'a');
+});
