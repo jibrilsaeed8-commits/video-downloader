@@ -28,9 +28,20 @@ https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js
 https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.wasm
 ```
 
-## PowerShell download snippet
+## Download snippet
 
-Run this from the repository root:
+Run one of these from the repository root.
+
+Linux and macOS (bash):
+
+```bash
+for f in ffmpeg@0.12.10/dist/umd/ffmpeg.js ffmpeg@0.12.10/dist/umd/814.ffmpeg.js \
+         core@0.12.6/dist/umd/ffmpeg-core.js core@0.12.6/dist/umd/ffmpeg-core.wasm; do
+  curl -fL -o "vendor/ffmpeg/${f##*/}" "https://unpkg.com/@ffmpeg/$f" || break
+done
+```
+
+Windows (PowerShell):
 
 ```powershell
 $base = "vendor/ffmpeg"
