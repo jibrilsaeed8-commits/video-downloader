@@ -28,12 +28,14 @@ export function mvhd(timescale, duration, version = 0) {
   else { dv.setUint32(12, timescale); dv.setUint32(16, duration); }
   return box('mvhd', body);
 }
-/** tkhd with width and height as 16.16 fixed point. */
-export function tkhd(width, height, version = 0) {
+/** tkhd with width and height as 16.16 fixed point; `rotate`: the matrix's [a, b] (default: unrotated). */
+export function tkhd(width, height, version = 0, rotate = [0x10000, 0]) {
   const body = new Uint8Array(version ? 96 : 84);
   const dv = new DataView(body.buffer);
   dv.setUint8(0, version);
   const at = version ? 88 : 76;
+  dv.setInt32(at - 36, rotate[0]);
+  dv.setInt32(at - 32, rotate[1]);
   dv.setUint32(at, width * 65536);
   dv.setUint32(at + 4, height * 65536);
   return box('tkhd', body);
@@ -43,4 +45,5 @@ export function hdlr(kind) {
   body.set(new TextEncoder().encode(kind), 8);
   return box('hdlr', body);
 }
-export const trak = (kind, w, h, version = 0) => box('trak', join(tkhd(w, h, version), box('mdia', hdlr(kind))));
+export const trak = (kind, w, h, version = 0, rotate = undefined) =>
+  box('trak', join(tkhd(w, h, version, rotate), box('mdia', hdlr(kind))));

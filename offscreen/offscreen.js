@@ -17,7 +17,9 @@
  *                    to MP3; reports through the same hls.progress / hls.finished
  *                    messages
  *   thumb.grab     — grab one preview frame of a file, HLS or DASH quality; replies
- *                    later with {ok, dataUrl}
+ *                    later with {ok, dataUrl}, plus the length and size when known
+ *                    and busy when only ffmpeg could make the picture and a
+ *                    download is using it. factsOnly: a file's length and size alone
  *
  * Sends to the service worker:
  *   hls.progress   — {requestId, done, total, bytes} | {requestId, phase, ratio?}
@@ -93,7 +95,10 @@ const HANDLERS = {
       sendResponse({ ok: false, dataUrl: null });
       return false;
     }
-    grabFrame({ kind: message.kind, url: message.url, key: message.key }, () => activeDownloads.size === 0)
+    grabFrame({
+      kind: message.kind, url: message.url, key: message.key,
+      factsOnly: message.factsOnly === true, skipIfBusy: message.skipIfBusy === true,
+    }, () => activeDownloads.size === 0)
       .then((r) => sendResponse({ ok: true, ...r }));
     return true; // async
   },

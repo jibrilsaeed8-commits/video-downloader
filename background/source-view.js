@@ -5,7 +5,7 @@
 
 import { sanitizeFilename } from './filename-core.js';
 
-const JUNK_MIN_SECONDS = 20;
+export const JUNK_MIN_SECONDS = 20;
 const JUNK_MIN_BYTES = 500 * 1024;
 const MAIN_MATCH_SECONDS = 2;
 
@@ -30,10 +30,16 @@ function sizeOf(o) {
   return o && typeof o.sizeBytes === 'number' ? o.sizeBytes : null;
 }
 
+/**
+ * True when a card is the page's main video. `mainVideo.src` holds one address,
+ * or for a video the browser refused every address it may load, with a space
+ * between them (content.js); any of them will do.
+ */
 function matchesMain(source, mainVideo) {
   if (!mainVideo) return false;
-  if (mainVideo.src && source.options.some((o) => o.url === mainVideo.src)) return true;
-  if (mainVideo.src && source.urls && source.urls.includes(mainVideo.src)) return true;
+  const srcs = mainVideo.src ? mainVideo.src.split(' ') : [];
+  if (source.options.some((o) => srcs.includes(o.url))) return true;
+  if (source.urls && source.urls.some((u) => srcs.includes(u))) return true;
   return typeof mainVideo.duration === 'number' && typeof source.duration === 'number' &&
     Math.abs(mainVideo.duration - source.duration) <= MAIN_MATCH_SECONDS;
 }
@@ -75,7 +81,10 @@ export function sortSources(sources, mode, mainVideo) {
   if (mode === 'newest') return list.sort((a, b) => b.foundAt - a.foundAt);
   if (mode === 'oldest') return list.sort((a, b) => a.foundAt - b.foundAt);
   const md = mainVideo && typeof mainVideo.duration === 'number' ? mainVideo.duration : null;
-  const dist = (s) => (md != null && typeof s.duration === 'number' ? Math.abs(s.duration - md) : Infinity);
+  const dist = (s) => {
+    if (md == null) return matchesMain(s, mainVideo) ? 0 : Infinity; // its length is unknown: go by address
+    return typeof s.duration === 'number' ? Math.abs(s.duration - md) : Infinity;
+  };
   const size = (s) => sizeOf(s.options.find((o) => o.id === s.defaultOption)) || 0;
   return list.sort((a, b) =>
     ((b.kind === 'fmt') - (a.kind === 'fmt')) ||

@@ -105,7 +105,8 @@ function children(bytes) {
  * @param {Uint8Array} bytes  the start of the file with a whole `moov` box in
  *        it (the head, or the head playableHead() made)
  * @returns {{duration: number|null, width: number|null, height: number|null, hasAudio: boolean}|null}
- *          duration in seconds; hasAudio: a sound track is listed; null when
+ *          duration in seconds; width and height as shown, after any quarter
+ *          turn; hasAudio: a sound track is listed; null when
  *          there is no whole index
  */
 export function movieInfo(bytes) {
@@ -137,7 +138,11 @@ export function movieInfo(bytes) {
     const dv = new DataView(tkhd.buffer, tkhd.byteOffset, tkhd.byteLength);
     const w = Math.round(dv.getUint32(at) / 65536);
     const h = Math.round(dv.getUint32(at + 4) / 65536);
-    if (w > 0 && h > 0) { width = w; height = h; }
+    if (!(w > 0 && h > 0)) continue;
+    // The 36-byte matrix before the size turns the picture. A quarter turn
+    // (a = 0, b = 1 or -1), as in portrait phone clips, swaps the sides.
+    const turned = dv.getInt32(at - 36) === 0 && dv.getInt32(at - 32) !== 0;
+    [width, height] = turned ? [h, w] : [w, h];
   }
   return { duration, width, height, hasAudio };
 }
