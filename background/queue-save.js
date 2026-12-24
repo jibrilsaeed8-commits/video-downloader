@@ -25,10 +25,7 @@ export function saveAsDismissed(saveAs, err) {
 export function createSaves(ctx) {
   const { deps, save } = ctx;
 
-  async function start(job, item, saveAs) {
-    item.downloadId = await deps.downloads.download({ url: item.blobUrl, filename: item.filename, saveAs });
-    await save(job);
-  }
+  const download = (item, saveAs) => deps.downloads.download({ url: item.blobUrl, filename: item.filename, saveAs });
 
   /** Give the save its plain name. No subfolder either: that may be what was refused. */
   async function usePlainName(job, item) {
@@ -45,12 +42,13 @@ export function createSaves(ctx) {
    */
   async function startSave(job, item, saveAs) {
     try {
-      await start(job, item, saveAs);
+      item.downloadId = await download(item, saveAs);
     } catch (err) {
       if (item.plainName || saveAsDismissed(saveAs, err)) throw err;
       await usePlainName(job, item);
-      await start(job, item, saveAs);
+      item.downloadId = await download(item, saveAs);
     }
+    await save(job); // outside the try: failing here must not save the file twice
   }
 
   /**
@@ -62,7 +60,8 @@ export function createSaves(ctx) {
     if (!item.blobUrl || item.plainName || saveAs || !brokeOverName(errorCode)) return false;
     await usePlainName(job, item);
     try {
-      await start(job, item, saveAs);
+      item.downloadId = await download(item, saveAs);
+      await save(job);
       return true;
     } catch {
       return false;

@@ -162,3 +162,11 @@ test('cleaning a clean name changes nothing, whatever it was made from', () => {
     assert.equal(sanitizeFolder(folder), folder, 'folder not stable: ' + JSON.stringify(raw));
   }
 });
+
+test('a hostile title cannot freeze the clean-up', () => {
+  const t0 = performance.now();
+  const name = sanitizeFilename('a' + ' ~'.repeat(100000) + 'x.mp4');
+  sanitizeFolder('a' + ' ~'.repeat(100000) + 'x');
+  assert.ok(performance.now() - t0 < 1000, 'took ' + Math.round(performance.now() - t0) + ' ms');
+  assert.equal(name, 'a.mp4');
+});

@@ -22,7 +22,14 @@ var RESERVED_NAMES = /^(con|prn|aux|nul|clock\$|com[0-9]|lpt[0-9])(\..*)?$/i;
 
 /** Neither end of a name may have these: Chromium refuses all three, Firefox a leading dot, and Windows drops trailing dots and spaces. */
 var BAD_START = /^[.~ ]+/;
-var BAD_END = /[.~ ]+$/;
+var BAD_END = '.~ ';
+
+/** Without BAD_END's characters at the end. A loop, because /[.~ ]+$/ takes seconds on a title made of thousands of them. */
+function dropEnd(s) {
+  var end = s.length;
+  while (end > 0 && BAD_END.includes(s[end - 1])) end--;
+  return s.slice(0, end);
+}
 
 /**
  * The start of `s` that fits both limits, cut between whole letters: never
@@ -78,17 +85,16 @@ function visibleText(s) {
  * @returns {string}
  */
 export function sanitizeFilename(s) {
-  var clean = visibleText(s)
+  var clean = dropEnd(visibleText(s)
     .replace(/[<>:"/\\|?*]/g, '_')
-    .replace(/\.\.+/g, '_')
-    .replace(BAD_END, '')
+    .replace(/\.\.+/g, '_'))
     .replace(BAD_START, function (run) { return run.endsWith('.') ? '_.' : ''; });
   if (RESERVED_NAMES.test(clean)) clean = '_' + clean;
   var ext = (clean.match(/\.[a-z0-9]{1,5}$/i) || [''])[0];
   var stem = clean.slice(0, clean.length - ext.length);
   var kept = fitStart(stem, MAX_NAME - ext.length, MAX_NAME_BYTES - ext.length);
   if (kept.length < stem.length) {
-    clean = kept.replace(BAD_END, '') + ext;
+    clean = dropEnd(kept) + ext;
     // "con ~ ~ ~ …" is only a reserved name once its end is gone.
     if (RESERVED_NAMES.test(clean)) clean = '_' + clean;
   }
@@ -106,7 +112,7 @@ export function sanitizeFilename(s) {
 export function sanitizeFolder(folder) {
   return visibleText(folder)
     .split(/[\/\\]+/)
-    .map(function (p) { return p.replace(BAD_START, '').replace(BAD_END, ''); })
+    .map(function (p) { return dropEnd(p.replace(BAD_START, '')); })
     .filter(Boolean)
     .map(sanitizeFilename)
     .join('/');
