@@ -2,8 +2,11 @@
 // the zip writer (read back with a small reader below).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { TARGETS, manifestFor, shipList, zip } from '../scripts/build.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { MIN_NODE, TARGETS, manifestFor, nodeProblem, shipList, zip } from '../scripts/build.mjs';
 
 const BASE = {
   manifest_version: 3,
@@ -107,4 +110,28 @@ test('zip writes entries a reader gets back unchanged', () => {
 
 test('zip of no files is a valid empty archive', () => {
   assert.deepEqual(unzip(zip([])), []);
+});
+
+test('nodeProblem names the Node it needs and the one it found, only when that one is too old', () => {
+  for (const old of ['18.19.1', '20.19.2', '22.1.0']) {
+    assert.match(nodeProblem(old), /Node 22\.2 or newer/);
+    assert.ok(nodeProblem(old).includes(old), old);
+  }
+  for (const ok of ['22.2.0', '22.10.0', '24.0.0', '26.15.0']) assert.equal(nodeProblem(ok), '', ok);
+});
+
+test('package.json asks for the same Node as the build', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.engines.node, '>=' + MIN_NODE);
+});
+
+test('the build stops on an old Node with a message, before doing anything', () => {
+  // Ubuntu 24.04's own Node, played by overwriting the version. The unknown
+  // browser name keeps the script from building if the check is ever lost.
+  const old = 'data:text/javascript,Object.defineProperty(process,"versions",{value:{...process.versions,node:"18.19.1"}})';
+  const r = spawnSync(process.execPath, ['--import', old, fileURLToPath(new URL('../scripts/build.mjs', import.meta.url)), 'no-such-browser'],
+    { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Node 22\.2 or newer.*18\.19\.1/);
+  assert.doesNotMatch(r.stderr, /unknown browser/);
 });
