@@ -79,7 +79,9 @@ export function createQueue(deps) {
   // The pieces in other modules share this closure's storage helpers, finish()
   // and pump() through ctx, so there is still one queue state. Their public
   // methods are wrapped in this closure's serial() below, like the rest; inside
-  // a piece they call each other unwrapped, as before.
+  // a piece they call each other unwrapped, as before. The functions put in ctx
+  // must stay hoisted function declarations: a const arrow declared below this
+  // line would throw when createQueue runs.
   const ctx = { deps, save, getJob, allJobs, finish, pump };
   const { writeHistory, getHistory, clearHistory } = createHistory(ctx);
   const { offscreenHost, rememberOffscreenHost } = createOffscreenHosts(ctx);

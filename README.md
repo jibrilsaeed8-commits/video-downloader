@@ -1,6 +1,6 @@
 # Video Downloader
 
-A Chromium MV3 browser extension that detects and downloads videos from web pages, including direct progressive files, HLS streams (muxed to MP4 via ffmpeg.wasm), and site-specific extractions for Vimeo and YouTube.
+A Chrome, Edge and Firefox MV3 browser extension that detects and downloads videos from web pages, including direct progressive files, HLS streams (muxed to MP4 via ffmpeg.wasm), and site-specific extractions for Vimeo and YouTube.
 
 **Status: 0.2.0 — unpacked-load only.** This extension is not published to a store and must be side-loaded in developer mode. It will not pass Web Store review due to YouTube ToS restrictions. `npm run build` makes the per-browser packages (see Development).
 
@@ -15,7 +15,7 @@ A Chromium MV3 browser extension that detects and downloads videos from web page
 | HLS / DASH live | Yes | Recorded — **● Record** / **Stop**, saved as MP4 parts (M4A for audio-only streams such as radio; **Record as MP3** in the ▾ menu) | From the live edge, or from the oldest piece still listed (Settings); a new part every 30 min or 1 GB. Live DASH needs a numbered template with the manifest clock, or a SegmentTimeline |
 | HLS encrypted (AES-128) | Detected | Disabled | Shown as a locked card |
 | DASH (`.mpd`) | Yes | Yes — muxed to MP4 (WEBM / MKV when the codecs need it), MP3 (320/192/128 kbps), or original audio (.m4a / .webm / .mka) | SegmentTemplate (incl. SegmentTimeline), SegmentList and SegmentBase. The longest period is used (the newest one for a live manifest). Pieces named like files (e.g. `seg_12.m4v`) don't get their own cards. Protected (DRM) manifests are locked cards. Requires ffmpeg.wasm vendor files |
-| Vimeo public videos | Yes (extractor) | Yes | Progressive streams only |
+| Vimeo public videos | Yes (extractor) | Yes | Progressive files and HLS streams |
 | YouTube — uncipered streams | Yes (extractor) | Yes | Many short/embed videos |
 | YouTube — ciphered streams | Detected | Disabled | Locked card (amber badge when everything is locked); use yt-dlp |
 | YouTube 720p+ with sound | — | Not yet | Video-only and audio-only formats are listed separately; merging is planned |
@@ -80,7 +80,7 @@ See `vendor/ffmpeg/README.md` for the exact CDN URLs and a download snippet.
 5. **Live streams** get a red **LIVE** badge and a **● Record** button instead of ⤓ Get. Recording starts at the live edge (with up to the last 30 s the stream still lists), or with **Settings → Record live streams from the oldest part still available** from the start of the stream's rewind (DVR) window, and runs in the background — close the popup, even the stream's tab. The card reads **● Recording 12:34 · 210 MB**; **Stop** saves it. It also saves on its own when the stream ends or stops sending video for 60 s. Every 30 minutes (or 1 GB) the recording so far is saved as `Title (part N).mp4` and its memory is freed, so there is no length limit; a recording that never reaches a part boundary is saved as `Title.mp4`. An audio-only stream (radio) is saved as `.m4a`, and **▾ → Record as MP3** saves any live stream's sound as MP3 parts. Parts never ask where to save. Other downloads keep running while you record; a normal stream download or MP3 conversion only delays a part's save until it finishes.
 6. Footer: **⚙** Settings · **No video?** (tips + Force detection) · **🕘** History · **📁** open the downloads folder · **🗑** clear the list.
 
-Very large HLS streams (over 20 Mbps, about 4K) ask for confirmation on the card before starting. Tiny clips and ads (under 20 s or 500 KB) are hidden; a "N hidden — show" link brings them back.
+Very large HLS or DASH downloads (over 20 Mbps, about 4K, or estimated over 1.5 GB) ask for confirmation on the card before starting. Tiny clips and ads (under 20 s or 500 KB) are hidden; a "N hidden — show" link brings them back.
 
 ---
 
@@ -111,6 +111,116 @@ Settings from v0.1 (subfolder, parallel chunks, Ask where to save) are migrated 
 
 The extension has four parts. The **service worker** (`background/`) captures media URLs (`webRequest` sniffer plus content-script reports), probes HLS playlists and DASH manifests (`dash-probe.js`, reading `.mpd` files with the DOM-free `offscreen/mpd-parser.js`), groups captures into one card per source (`sources.js`; one-quality-per-playlist HLS of the same length becomes one card, and playlists only named in page scripts can add qualities to such a card but never make one; page-scan reports of YouTube's `googlevideo.com` player URLs — ads, previews — and of audio files — UI sounds such as YouTube's voice-search chimes — are ignored, and so are files that are pieces of a probed DASH manifest on the same tab), sets the site's Referer for its own requests (`referer.js`), and runs the download queue (`downloads.js`): direct files via `chrome.downloads`, HLS via the offscreen document, with history and notifications. The **content scripts** (`content/`) scan the DOM for `<video>` elements, find `.m3u8` URLs named in inline scripts (`hls-hints.js`), hook JS-assigned `src` in the page's `MAIN` world, report the page's main video, and read Vimeo `playerConfig` / YouTube player responses. The **popup** (`popup/`, plain ES modules) subscribes to the service worker over a `ui` port and renders cards, the Downloads strip, Settings, History and "No video?". The **offscreen document** (`offscreen/`) fetches HLS segments and DASH pieces straight into ffmpeg.wasm's virtual filesystem, muxes them (video + separate audio, or audio only), encodes MP3s (from a stream or a fetched file, up to 1.5 GB), and hands a blob URL back to the queue to save.
 
+### File layout
+
+`background/` (service worker)
+
+- `service_worker.js`: entry point; wires the modules together and registers the listeners.
+- `messages.js`: routes runtime messages and the popup's `ui` port, checking the sender.
+- `popup-api.js`: one handler per popup request.
+- `ui-hub.js`: keeps open popups up to date.
+- `tab-state.js`: per-tab captures, page details, renames, hidden cards and the probe cache.
+- `capture-intake.js`: takes captures from the network sniffer and content scripts.
+- `capture-classify.js`: what kind of media a URL is, and which captures are noise.
+- `capture-store.js`: how captures are keyed and merged.
+- `media-utils.js`: re-exports the capture helpers.
+- `file-check.js`: checks that a file link is really a video.
+- `hls-probe.js`: reads HLS playlists.
+- `dash-probe.js`: reads DASH manifests.
+- `private-address.js`: stops public pages pointing the extension at the local network.
+- `sources.js`: turns a tab's captures into cards.
+- `source-options.js`: the dropdown rows of a card.
+- `source-merge.js`: folds cards of the same video into one.
+- `source-view.js`: card titles, sort order and file names.
+- `filename-core.js`: filename sanitising, shared with the popup.
+- `download-controller.js`: connects the download queue to the browser.
+- `downloads.js`: the queue's entry point.
+- `queue.js`: the download queue.
+- `queue-live.js`: live recordings and their parts.
+- `queue-history.js`: download history.
+- `queue-offscreen-hosts.js`: hosts whose files need the offscreen fetch.
+- `queue-resume.js`: resumes jobs after a service worker restart.
+- `job-kinds.js`: what kind of job a download request makes.
+- `offscreen-client.js`: the service worker's side of the offscreen page.
+- `offscreen-host.js`: where the offscreen page runs (Chrome and Edge, or Firefox).
+- `background.html`: the Firefox event page.
+- `preview-frames.js`: asks for preview frames and stores them.
+- `badge.js`: the toolbar badge.
+- `referer.js`: sets the site's Referer on the extension's own requests.
+- `settings.js`: the settings object, shared with the popup.
+- `settings-cache.js`: the service worker's copy of the settings.
+- `content-scripts.js`: which scripts to inject into a tab that has none yet.
+
+`offscreen/` (offscreen page)
+
+- `offscreen.html`: the page itself.
+- `offscreen.js`: entry point and message handler table.
+- `sender-check.js`: only the service worker may give orders.
+- `registry.js`: the running jobs.
+- `job-stream.js`: downloads an HLS or DASH quality and muxes it.
+- `job-file.js`: downloads a direct file or converts it to MP3.
+- `job-live.js`: records a live stream into parts.
+- `job-request.js`: reads the job messages.
+- `job-output.js`: the output name and type of a stream job.
+- `messages.js`: progress and finish messages to the service worker.
+- `abort.js`: the shared "cancelled" error.
+- `ffmpeg-loader.js`: loads ffmpeg.wasm.
+- `ffmpeg-lock.js`: one user of ffmpeg.wasm at a time.
+- `hls-downloader.js`: fetches playlists and segments with retry and cancel.
+- `live-recorder.js`: polls a live stream and collects its pieces.
+- `live-track.js`: decides which live pieces are new and when a part is full.
+- `http-helpers.js`: small request helpers, shared with `background/`.
+- `blob-reader.js`: reads a response into a Blob without filling memory.
+- `thumbnail.js`: grabs preview frames.
+- `mov-head.js`: makes the start of a MOV/MP4 file playable on its own.
+- `m3u8-parser.js`: HLS playlist parser.
+- `mpd-parser.js`: entry point of the DASH reader.
+- `mpd-manifest.js`: reads a manifest's period and qualities.
+- `mpd-segments.js`: the pieces of a finished stream.
+- `mpd-live.js`: the pieces of a live stream.
+- `mpd-pieces.js`: tells a DASH piece from a whole video file.
+- `xml-lite.js`: XML reader that needs no DOM.
+
+`popup/`
+
+- `popup.html`, `popup.css`: markup and styles.
+- `main.js`: entry point; subscribes to the service worker and renders the list.
+- `card.js`: one source card and its states.
+- `card-controls.js`: rename, quality select and Download button.
+- `card-details.js`: the details list.
+- `card-progress.js`: progress bar and text.
+- `card-thumb.js`: thumbnail frame.
+- `keep-card.js`: when to keep a card instead of rebuilding it.
+- `listbox.js`: quality dropdown.
+- `menu.js`: the ▾ menu.
+- `popover.js`: the floating panel under the dropdown and menu.
+- `strip.js`: the Downloads strip.
+- `settings.js`: Settings view.
+- `history.js`: History view.
+- `nodetect.js`: "No video?" view.
+- `format.js`: display helpers.
+
+`content/` (content scripts)
+
+- `content.js`: finds video in the page and reports it.
+- `page-hook.js`: reports `src` values set by page JavaScript.
+- `hls-hints.js`: finds playlist addresses in page scripts.
+- `extractor-util.js`: helpers shared by the site extractors.
+- `youtube.js`, `youtube-main.js`: YouTube extractor and its page-world bridge.
+- `vimeo.js`, `vimeo-main.js`: Vimeo extractor and its page-world bridge.
+
+`test/`
+
+- `*.test.js`: unit tests.
+- `helpers/async.js`: waiting helpers.
+- `helpers/chrome-stub-sw.js`: stand-in `chrome` global for the service worker.
+- `helpers/chrome-stub-sw-install.js`: installs that stub on import.
+- `helpers/chrome-stub-sw-load.js`: loads the service worker against it.
+- `helpers/mp4.js`: MP4 box builders.
+- `helpers/queue-fixture.js`: fakes for the queue tests.
+- `helpers/sources-fixture.js`: fixtures for the card tests.
+- `e2e/`: end-to-end tests; see `test/e2e/README.md`.
+
 ---
 
 ## Limitations & Scope
@@ -130,17 +240,17 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - Many video servers refuse requests without the site's `Referer` (HTTP 412/403). For each detected video host, a `declarativeNetRequest` session rule sets `Referer` to the page's origin (what a browser sends anyway) on the extension's **own** requests only — never on your normal browsing. Those rules can't reach `chrome.downloads` (a browser limit), so direct files those servers refuse are fetched in the offscreen document instead, then saved; for the rest of the session, that host's files go there first.
 - ffmpeg.wasm runs **entirely locally** in the offscreen document — no data is sent to any external service.
 - No analytics, telemetry, or third-party scripts are included.
-- `chrome.storage.local` (settings) and `chrome.storage.session` (capture cache) are used. No data leaves the browser.
+- `chrome.storage.local` (settings and download history) and `chrome.storage.session` (capture cache) are used. No data leaves the browser.
 
 ---
 
 ## Troubleshooting
 
 **Badge shows a number but the popup list is empty**
-: Reload the popup. The service worker may have woken from idle and the in-memory capture store was re-populated from session storage just after the popup queried it. Click the ↺ refresh button.
+: Reload the popup. The service worker may have woken from idle and the in-memory capture store was re-populated from session storage just after the popup queried it. Click the ⟳ refresh button.
 
 **HLS download starts but progress stalls at 0%**
-: The offscreen document could not load ffmpeg.wasm. Verify the four `vendor/ffmpeg/` files (including `814.ffmpeg.js`) are present and match the expected filenames. Open `chrome://extensions`, click the extension's service worker link, and check the console for errors.
+: The offscreen document could not load ffmpeg.wasm. Verify the four `vendor/ffmpeg/` files (including `814.ffmpeg.js`) are present and match the expected filenames. ffmpeg.wasm runs in the offscreen page, so check its console: while the download is running, open `chrome://extensions` and click `offscreen.html` under the extension's **Inspect views** (in Firefox, **Inspect** the add-on at `about:debugging`).
 
 **An HLS video is missing, or shows "Couldn't read this stream"**
 : The playlist couldn't be fetched (it may need cookies or have expired), so it's hidden as junk. Play the video again, then use **No video? → Force detection**, or click "N hidden — show".
