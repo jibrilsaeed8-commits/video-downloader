@@ -177,6 +177,34 @@ test('a clip that played stays the main video however its player stops it', () =
   }
 });
 
+test('a clip that loaded while its video was hidden or the smaller one is remembered too', () => {
+  const big = video({ src: B, currentSrc: B, networkState: LOADING, duration: 40, width: 900, height: 500 });
+  const v = video({ src: A, currentSrc: A, networkState: LOADING, duration: 9 });
+  const p = page([big, v]);
+  p.wait(2000);
+  assert.equal(p.mains().at(-1).src, B);
+  Object.assign(big, { width: 0, height: 0 }); // the page's styles swap them: no event tells
+  Object.assign(v, { src: 'https://site.test/null', currentSrc: 'https://site.test/null', networkState: NO_SOURCE, duration: NaN });
+  p.events.error({ target: v });
+  p.wait(3000);
+  assert.ok(p.mains().at(-1).src.split(' ').includes(A), p.mains().at(-1).src);
+});
+
+test('a stopped live stream does not bring back the ad that played before it', () => {
+  const LIVE = 'https://v.test/live';
+  const v = video({ src: A, currentSrc: A, networkState: LOADING, duration: 9 });
+  const p = page([v]);
+  p.wait(2000);
+  Object.assign(v, { src: LIVE, currentSrc: LIVE, duration: Infinity });
+  p.events.loadedmetadata({ target: v });
+  p.wait(2000);
+  Object.assign(v, { src: 'about:blank', currentSrc: 'about:blank', networkState: NO_SOURCE, duration: NaN });
+  p.events.error({ target: v });
+  p.wait(3000);
+  const main = p.mains().at(-1).src.split(' ');
+  assert.ok(main.includes(LIVE) && !main.includes(A), main.join(' '));
+});
+
 test('an empty <source> beside a refused one is not an address', () => {
   const p = page([video({ sources: [PAGE, A] })]);
   p.wait(3000);
@@ -212,4 +240,15 @@ test('a short main video the browser refused keeps its card and comes first; oth
   assert.deepEqual(urls({ src: null, duration: null, area: 1 }), [['https://v.test/long.mp4'], 2]);
   // Part of an address is no match.
   assert.deepEqual(urls({ src: B + '?x', duration: null, area: 1 }), [['https://v.test/long.mp4'], 2]);
+});
+
+test('an ad that played before a refused video does not come above it', () => {
+  const clips = [
+    cap({ url: A, duration: 9, contentLength: 9e7 }), // the ad, the larger file
+    cap({ url: B, duration: 25, contentLength: 9e5 }),
+    cap({ url: 'https://site.test/dead.mp4' }),
+  ];
+  const order = (src) => buildSources(clips, ctx({ mainVideo: { src, duration: null, area: 1 } })).sources.map((x) => x.urls[0]);
+  assert.deepEqual(order(A + ' ' + B).slice(0, 2), [B, A]);
+  assert.equal(order('https://site.test/dead.mp4 ' + A)[0], A, 'a clip comes above an address nothing is known of');
 });

@@ -86,7 +86,9 @@ export function sortSources(sources, mode, mainVideo) {
   if (mode === 'oldest') return list.sort((a, b) => a.foundAt - b.foundAt);
   const md = mainVideo && typeof mainVideo.duration === 'number' ? mainVideo.duration : null;
   const dist = (s) => {
-    if (md == null) return matchesMain(s, mainVideo) ? 0 : Infinity; // its length is unknown: go by address
+    // Its length is unknown: go by address. When several cards match (a clip that
+    // played, then one the browser refused), the longest is no ad.
+    if (md == null) return matchesMain(s, mainVideo) ? (s.duration > 0 ? 1 / s.duration : 1) : Infinity;
     return typeof s.duration === 'number' ? Math.abs(s.duration - md) : Infinity;
   };
   const size = (s) => sizeOf(s.options.find((o) => o.id === s.defaultOption)) || 0;

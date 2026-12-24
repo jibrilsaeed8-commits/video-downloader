@@ -115,7 +115,11 @@
 
   // ─── Main video: the largest visible <video> ─────────────────────────────
   let lastMain = '';
-  /** video → the address of the last clip that really loaded in it, if it has one. */
+  /**
+   * video → the address of the last clip that really loaded in it, if it has
+   * one. Kept for every video, because one that is hidden or small while it
+   * loads may be the main one when its player stops it.
+   */
   const loadedClip = new WeakMap();
 
   /**
@@ -126,10 +130,7 @@
    */
   function mainAddress(el) {
     const current = isValidUrl(el.currentSrc) ? el.currentSrc : null;
-    if (durationOf(el) != null) {
-      loadedClip.set(el, current);
-      return current;
-    }
+    if (durationOf(el) != null) return current;
     const refused = refusedUrls(el);
     const loaded = el.networkState === NETWORK_NO_SOURCE ? loadedClip.get(el) : null;
     if (loaded) return [...new Set([loaded, ...refused])].join(' ');
@@ -159,6 +160,8 @@
     const elements = document.querySelectorAll('video, source');
     elements.forEach(function (el) {
       if (el.tagName === 'VIDEO') {
+        // A length means it loaded; a live stream's is Infinity.
+        if (el.duration > 0) loadedClip.set(el, isValidUrl(el.currentSrc) ? el.currentSrc : null);
         // currentSrc is the resolved URL the browser chose from <source> children
         if (el.currentSrc) sendUrl(el.currentSrc, el);
         // Also check the src attribute/property directly
