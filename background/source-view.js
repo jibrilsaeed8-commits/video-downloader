@@ -5,7 +5,7 @@
 
 import { sanitizeFilename } from './filename-core.js';
 
-const JUNK_MIN_SECONDS = 20;
+export const JUNK_MIN_SECONDS = 20;
 const JUNK_MIN_BYTES = 500 * 1024;
 const MAIN_MATCH_SECONDS = 2;
 
