@@ -157,6 +157,48 @@ test('any other error from download() is still a failure, with Save As on', asyn
   assert.equal(h.error, 'Invalid URL');
 });
 
+test('a finished stream or MP3 whose name is refused is saved under a plain name', async () => {
+  for (const [filename, plain] of [['Vids/h1.mp4', 'download.mp4'], ['Vids/h1.mp3', 'download.mp3'], ['odd', 'download']]) {
+    const { q, deps, calls } = setup();
+    const job = await q.enqueue({ ...hls(1), filename });
+    deps.downloads.download = async (opts) => {
+      calls.download.push(opts);
+      if (opts.filename !== plain) throw new Error('Invalid filename');
+      return 100;
+    };
+    await q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/1', sizeBytes: 10 });
+    assert.deepEqual(calls.download.map((d) => d.filename), [filename, plain]);
+    assert.deepEqual(calls.revoke, []);
+    await q.handleDownloadChanged({ id: 100, state: { current: 'complete' } });
+    const [h] = await q.getHistory();
+    assert.equal(h.ok, true);
+    assert.equal(h.filename, plain);
+  }
+});
+
+test('a finished stream that breaks off over its name is saved under a plain name once', async () => {
+  const { q, calls } = setup();
+  const job = await q.enqueue(hls(1));
+  await q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/1', sizeBytes: 10 });
+  const broke = (id) => q.handleDownloadChanged({ id, state: { current: 'interrupted' }, error: { current: 'FILE_FAILED' } });
+  await broke(100);
+  assert.equal(calls.download.at(-1).filename, 'download.mp4');
+  assert.deepEqual(calls.revoke, []);
+  await broke(101);
+  assert.equal(calls.download.length, 2);
+  assert.deepEqual(calls.revoke, ['blob:x/1']);
+  assert.equal((await q.getHistory())[0].error, 'FILE_FAILED');
+});
+
+test('with Save As on, a file that breaks off does not open the dialog again', async () => {
+  const { q, calls } = setup();
+  const job = await q.enqueue({ ...hls(1), saveAs: true });
+  await q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/1', sizeBytes: 10 });
+  await q.handleDownloadChanged({ id: 100, state: { current: 'interrupted' }, error: { current: 'FILE_FAILED' } });
+  assert.equal(calls.download.length, 1);
+  assert.equal((await q.getHistory())[0].ok, false);
+});
+
 test('history capped at HISTORY_CAP, newest first', async () => {
   assert.equal(HISTORY_CAP, 200);
   const { q, deps } = setup();
