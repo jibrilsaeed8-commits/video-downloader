@@ -46,10 +46,14 @@
   const REFUSED_MS = 1000;
   const noSource = new WeakMap(); // video → { key, refused }
 
-  /** The addresses `el` may load. currentSrc can be left over from an earlier video. */
+  /**
+   * The addresses `el` asks for. Not currentSrc: it can be left over from an
+   * earlier video. A player that empties src to stop a clip asks for nothing,
+   * though the src property then gives the page's own address.
+   */
   function candidateUrls(el) {
-    let urls = el.src ? [el.src] : Array.from(el.querySelectorAll('source'), (s) => s.src).filter(Boolean);
-    if (!urls.length) urls = [el.currentSrc];
+    const asked = (node) => (node.getAttribute('src') || '').trim() ? node.src : '';
+    const urls = el.getAttribute('src') !== null ? [asked(el)] : Array.from(el.querySelectorAll('source'), asked);
     return [...new Set(urls)].filter((u) => isValidUrl(u) && !/\s/.test(u));
   }
 
@@ -60,7 +64,7 @@
   function refusedUrls(el) {
     if (el.networkState !== NETWORK_NO_SOURCE) { noSource.delete(el); return []; }
     const urls = candidateUrls(el);
-    if (!urls.length) return [];
+    if (!urls.length) { noSource.delete(el); return []; }
     const key = urls.join(' ');
     const known = noSource.get(el);
     if (known && known.key === key) return known.refused ? urls : [];
