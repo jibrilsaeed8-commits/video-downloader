@@ -153,6 +153,30 @@ test('a clip that played and was then stopped with an empty src stays the main v
   }
 });
 
+test('a clip that played stays the main video however its player stops it', () => {
+  // [src attribute, address it gives]: null, about:blank, a space, '#', and a next file that is missing
+  const stops = [['null', 'https://site.test/null'], ['about:blank', 'about:blank'], [' ', PAGE], ['#', PAGE + '#'], [B, B]];
+  for (const [attribute, address] of stops) {
+    const v = video({ src: A, networkState: LOADING, currentSrc: A, duration: 9 });
+    const p = page([v]);
+    p.wait(2000);
+    Object.assign(v, { src: address, duration: NaN, getAttribute: () => attribute });
+    p.mutated();
+    p.wait(100);
+    Object.assign(v, { currentSrc: address, networkState: NO_SOURCE });
+    p.events.error({ target: v });
+    p.wait(3000);
+    p.mutated(); // the page changes afterwards
+    p.wait(3000);
+    assert.ok(p.mains().at(-1).src.split(' ').includes(A), attribute + ' gave ' + p.mains().at(-1).src);
+    // Another clip that loads takes its place.
+    Object.assign(v, { src: B, currentSrc: B, networkState: LOADING, duration: 30, getAttribute: () => B });
+    p.events.loadedmetadata({ target: v });
+    p.wait(3000);
+    assert.deepEqual([p.mains().at(-1).src, p.mains().at(-1).duration], [B, 30]);
+  }
+});
+
 test('an empty <source> beside a refused one is not an address', () => {
   const p = page([video({ sources: [PAGE, A] })]);
   p.wait(3000);

@@ -115,6 +115,27 @@
 
   // ─── Main video: the largest visible <video> ─────────────────────────────
   let lastMain = '';
+  /** video → the address of the last clip that really loaded in it, if it has one. */
+  const loadedClip = new WeakMap();
+
+  /**
+   * The address of `el`'s clip; several, with a space between them (an address
+   * has none), when any of them may be the video. A player may stop a clip by
+   * giving it an address that is no video (null, about:blank, '#', a missing
+   * file): the clip that loaded before is then still the one to offer.
+   */
+  function mainAddress(el) {
+    const current = isValidUrl(el.currentSrc) ? el.currentSrc : null;
+    if (durationOf(el) != null) {
+      loadedClip.set(el, current);
+      return current;
+    }
+    const refused = refusedUrls(el);
+    const loaded = el.networkState === NETWORK_NO_SOURCE ? loadedClip.get(el) : null;
+    if (loaded) return [...new Set([loaded, ...refused])].join(' ');
+    return refused.length ? refused.join(' ') : current;
+  }
+
   function reportMainVideo() {
     let best = null;
     let bestArea = 0;
@@ -124,11 +145,7 @@
       if (area > bestArea) { best = v; bestArea = area; }
     });
     if (!best) return;
-    // Refused: any of its addresses may be the video, so all are named, with a
-    // space between them (an address has none).
-    const refused = refusedUrls(best);
-    const src = refused.length ? refused.join(' ') : isValidUrl(best.currentSrc) ? best.currentSrc : null;
-    const mainVideo = { src, duration: durationOf(best), area: Math.round(bestArea) };
+    const mainVideo = { src: mainAddress(best), duration: durationOf(best), area: Math.round(bestArea) };
     const key = JSON.stringify(mainVideo);
     if (key === lastMain) return;
     lastMain = key;
