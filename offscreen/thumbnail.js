@@ -154,11 +154,11 @@ async function hlsParts(url, signal) {
 }
 
 /** Bytes to decode for one DASH quality: its first pieces, or the start of its one file. */
-async function dashParts(url, key, signal) {
+export async function dashParts(url, key, signal) {
   const res = await fetch(url, { signal, credentials: 'include' });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const { segments, wholeFile } = mpdSegments(await res.text(), url, key);
-  if (wholeFile) return readPrefix(segments[0].url, FILE_BYTES, signal);
+  if (wholeFile) return [await readPrefix(segments[0].url, FILE_BYTES, signal)];
   const pick = segments.slice(0, THUMB_PIECES);
   const parts = [];
   await downloadSegments({ segments: pick, concurrency: 1, signal, onSegment: (i, data) => { parts[i] = data; } });
