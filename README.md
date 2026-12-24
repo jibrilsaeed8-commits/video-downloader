@@ -39,7 +39,7 @@ Works on Windows and Linux. On 2026-12-24 both suites passed on Ubuntu 24.04: 38
 ### Prerequisites
 
 - Chrome or Edge with **Developer mode** enabled at `chrome://extensions` (the source folder loads as it is), or Firefox 128+ with the `dist/firefox` build
-- Node.js 22.2 or newer, but **not** to load the source folder in Chrome or Edge; it is only needed for `npm run build` (Firefox and store packages), the unit tests and the end-to-end tests. On Linux, check `node --version`: the `nodejs` package of Ubuntu 24.04 (Node 18) and Debian 13 (Node 20) is too old, so get Node from [nodejs.org](https://nodejs.org/en/download)
+- Node.js 22.2 or newer, but **not** to load the source folder in Chrome or Edge; it is only needed for `npm run build` (Firefox and store packages), the unit tests and the end-to-end tests. On Linux, check `node --version`: the `nodejs` package of Ubuntu 24.04 (Node 18) is too old for all of them, and that of Debian 13 (Node 20.19) has what the build needs but is too old for the tests. If yours is too old, get Node from [nodejs.org](https://nodejs.org/en/download)
 
 ### 1. Get the source
 
@@ -308,7 +308,7 @@ npm run e2e     # loads the extension in Playwright's Chromium against a local H
 npm run test:linux   # both suites on Ubuntu 24.04 in Docker; without Docker, it says how to run them in WSL
 ```
 
-All of them need Node 22.2 or newer.
+All of them need Node 22.2 or newer (`npm run build` alone also accepts Node 20.15 and later 20.x).
 
 To run the end-to-end tests in another browser, set `E2E_BROWSER` (`edge`, `firefox`, or a path to the browser), and set `E2E_EXT=dist/edge` to test a built folder. Firefox runs over WebDriver BiDi (Firefox 138+), with no Playwright download:
 

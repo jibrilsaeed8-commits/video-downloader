@@ -112,26 +112,38 @@ test('zip of no files is a valid empty archive', () => {
   assert.deepEqual(unzip(zip([])), []);
 });
 
-test('nodeProblem names the Node it needs and the one it found, only when that one is too old', () => {
-  for (const old of ['18.19.1', '20.19.2', '22.1.0']) {
-    assert.match(nodeProblem(old), /Node 22\.2 or newer/);
-    assert.ok(nodeProblem(old).includes(old), old);
+test('nodeProblem names the Node it needs and the one it found, only when that one has no zlib.crc32', () => {
+  for (const old of ['18.19.1', '20.14.0', '22.1.0']) {
+    assert.match(nodeProblem(old, undefined), /Node 22\.2 or newer/);
+    assert.ok(nodeProblem(old, undefined).includes(old), old);
   }
-  for (const ok of ['22.2.0', '22.10.0', '24.0.0', '26.15.0']) assert.equal(nodeProblem(ok), '', ok);
+  for (const ok of ['20.19.2', '22.2.0', '26.15.0']) assert.equal(nodeProblem(ok, () => 0), '', ok);
 });
 
-test('package.json asks for the same Node as the build', () => {
+test('package.json asks for the Node the build names', () => {
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.engines.node, '>=' + MIN_NODE);
 });
 
-test('the build stops on an old Node with a message, before doing anything', () => {
-  // Ubuntu 24.04's own Node, played by overwriting the version. The unknown
-  // browser name keeps the script from building if the check is ever lost.
-  const old = 'data:text/javascript,Object.defineProperty(process,"versions",{value:{...process.versions,node:"18.19.1"}})';
-  const r = spawnSync(process.execPath, ['--import', old, fileURLToPath(new URL('../scripts/build.mjs', import.meta.url)), 'no-such-browser'],
+/**
+ * Starts the build the way another Node would: its version, and zlib.crc32 taken
+ * away or not. The unknown browser name stops it before it writes anything.
+ */
+function buildOnNode(version, crc32) {
+  const other = 'data:text/javascript,import zlib from "node:zlib";'
+    + `Object.defineProperty(process,"versions",{value:{...process.versions,node:"${version}"}});`
+    + (crc32 ? '' : 'delete zlib.crc32;');
+  return spawnSync(process.execPath, ['--import', other, fileURLToPath(new URL('../scripts/build.mjs', import.meta.url)), 'no-such-browser'],
     { encoding: 'utf8' });
+}
+
+test('the build stops on an old Node with a message, before doing anything', () => {
+  const r = buildOnNode('18.19.1', false); // Ubuntu 24.04's own
   assert.equal(r.status, 1);
   assert.match(r.stderr, /Node 22\.2 or newer.*18\.19\.1/);
   assert.doesNotMatch(r.stderr, /unknown browser/);
+});
+
+test("the build does not turn away Debian 13's Node 20, which has what it needs", () => {
+  assert.match(buildOnNode('20.19.2', true).stderr, /unknown browser/);
 });
