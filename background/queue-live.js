@@ -15,8 +15,9 @@ export const LOST_RECORDING = 'Recording stopped unexpectedly — parts already 
 /**
  * @param {{deps: object, save: Function, getJob: Function, allJobs: Function, finish: Function}} ctx
  *   the queue's shared context (see queue.js)
+ * @param {{startSave: Function, saveAgain: Function}} saves  from queue-save.js
  */
-export function createLive(ctx) {
+export function createLive(ctx, { startSave, saveAgain }) {
   const { deps, save, getJob, allJobs, finish } = ctx;
 
   async function startRecording(job) {
@@ -59,15 +60,15 @@ export function createLive(ctx) {
     await save(job);
     try {
       // Never Save As: a dialog every 30 minutes while the user is away helps no one.
-      part.downloadId = await deps.downloads.download({ url: msg.blobUrl, filename, saveAs: false });
-      await save(job);
+      await startSave(job, part, false);
     } catch {
       await partEnded(job, part, false);
     }
   }
 
   /** A part's browser download ended (or never started). */
-  async function partEnded(job, part, ok) {
+  async function partEnded(job, part, ok, errorCode) {
+    if (!ok && await saveAgain(job, part, false, errorCode)) return;
     if (part.blobUrl) deps.offscreen.revoke(part.blobUrl);
     part.state = ok ? 'saved' : 'failed';
     delete part.blobUrl;

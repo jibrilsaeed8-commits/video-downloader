@@ -19,6 +19,7 @@ import { createHistory } from './queue-history.js';
 import { createOffscreenHosts } from './queue-offscreen-hosts.js';
 import { createLive, LOST_RECORDING } from './queue-live.js';
 import { createResume } from './queue-resume.js';
+import { createSaves, saveAsDismissed } from './queue-save.js';
 
 const JOB_PREFIX = 'job:';
 /** States in which a browser download (downloadId) is in flight. */
@@ -85,10 +86,11 @@ export function createQueue(deps) {
   const ctx = { deps, save, getJob, allJobs, finish, pump };
   const { writeHistory, getHistory, clearHistory } = createHistory(ctx);
   const { offscreenHost, rememberOffscreenHost } = createOffscreenHosts(ctx);
+  const saves = createSaves(ctx);
   const {
     startRecording, stop, handleRecProgress, handleRecPart, partEnded, settleRecording, findPart,
-  } = createLive(ctx);
-  const { reconcileHls, rehydrate } = createResume(ctx, { partEnded, pollDirect });
+  } = createLive(ctx, saves);
+  const { reconcileHls, rehydrate } = createResume(ctx, { partEnded, pollDirect, startSave: saves.startSave });
 
   // ---------------------------------------------------------------- lifecycle
 
@@ -116,6 +118,7 @@ export function createQueue(deps) {
         await deps.offscreen.start(job);
       }
     } catch (err) {
+      if (saveAsDismissed(job.saveAs, err)) return finish(job, 'cancelled');
       await finish(job, 'failed', (err && err.message) || String(err));
     }
   }
@@ -206,12 +209,13 @@ export function createQueue(deps) {
   }
 
   async function downloadEnded(job, ok, errorCode) {
+    if (!ok && await saves.saveAgain(job, job, Boolean(job.saveAs), errorCode)) return;
     if (job.blobUrl) deps.offscreen.revoke(job.blobUrl);
     if (ok) return finish(job, 'done');
     if (job.kind === 'direct' && !job.viaOffscreen && SERVER_REFUSED.has(errorCode)) {
       return fetchViaOffscreen(job);
     }
-    // Dismissing the Save As dialog is the user cancelling, not a failure.
+    // Save As dismissed in Chromium; Firefox's way is in queue-save.js.
     if (errorCode === 'USER_CANCELED') return finish(job, 'cancelled');
     return finish(job, 'failed', errorCode || 'Download interrupted');
   }
@@ -263,7 +267,7 @@ export function createQueue(deps) {
     const st = delta.state.current;
     if (st !== 'complete' && st !== 'interrupted') return;
     const hit = await findPart(delta.id);
-    if (hit) return partEnded(hit.job, hit.part, st === 'complete');
+    if (hit) return partEnded(hit.job, hit.part, st === 'complete', delta.error && delta.error.current);
     const job = await findByDownloadId(delta.id);
     if (!job) return;
     if (st === 'complete') {
@@ -309,12 +313,10 @@ export function createQueue(deps) {
     job.sizeBytes = msg.sizeBytes || null;
     await save(job);
     try {
-      job.downloadId = await deps.downloads.download({
-        url: msg.blobUrl, filename: job.filename, saveAs: Boolean(job.saveAs),
-      });
-      await save(job);
+      await saves.startSave(job, job, Boolean(job.saveAs));
     } catch (err) {
       deps.offscreen.revoke(msg.blobUrl);
+      if (saveAsDismissed(job.saveAs, err)) return finish(job, 'cancelled');
       return finish(job, 'failed', (err && err.message) || String(err));
     }
     await pump(); // the HLS slot is free while saving
@@ -327,7 +329,7 @@ export function createQueue(deps) {
         for (const part of (job.parts || []).filter((p) => p.state === 'saving' && p.downloadId != null)) {
           const [item] = await deps.downloads.search({ id: part.downloadId });
           if (item && (item.state === 'complete' || item.state === 'interrupted')) {
-            await partEnded(job, part, item.state === 'complete');
+            await partEnded(job, part, item.state === 'complete', item.error);
           }
         }
         continue;

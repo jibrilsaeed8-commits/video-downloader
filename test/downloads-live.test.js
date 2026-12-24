@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { partFilename, HLS_LOST_GRACE_MS } from '../background/downloads.js';
+import { createQueue, partFilename, HLS_LOST_GRACE_MS } from '../background/downloads.js';
+import { sleep } from './helpers/async.js';
 import { setup, direct, hls, states } from './helpers/queue-fixture.js';
 
 // ---- live recordings ----------------------------------------------------------
@@ -128,4 +129,96 @@ test('live history entries cannot be retried', async () => {
   await q.handleHlsFinished({ requestId: job.id, ok: false, error: 'Nothing was recorded' });
   const [h] = (await deps.local.get('history')).history;
   await assert.rejects(q.retry(h.id));
+});
+
+// ---- a name the browser refuses -------------------------------------------------
+
+/** Refuse every name but a plain ASCII one, the way both browsers do: download() rejects. */
+function refuseNames(deps, calls) {
+  const real = deps.downloads.download;
+  deps.downloads.download = async (opts) => {
+    if (/^(recording|download)[ ().a-z0-9]*$/.test(opts.filename)) return real(opts);
+    calls.download.push(opts);
+    throw new Error('Invalid filename');
+  };
+}
+
+test('a part whose name is refused is saved again under a plain name, before its data goes', async () => {
+  const { q, calls, deps } = setup();
+  const job = await q.enqueue(live(1));
+  refuseNames(deps, calls);
+  await q.handleRecPart({ requestId: job.id, part: 3, blobUrl: 'blob:p3', sizeBytes: 100, last: false });
+  assert.deepEqual(calls.download.map((d) => d.filename), ['Vids/Live 1 (part 3).mp4', 'recording (part 3).mp4']);
+  assert.equal(calls.download.at(-1).saveAs, false);
+  assert.deepEqual(calls.revoke, []);
+  const [part] = (await q.listActive())[0].parts;
+  assert.equal(part.state, 'saving');
+  assert.equal(part.filename, 'recording (part 3).mp4');
+  await q.handleDownloadChanged({ id: part.downloadId, state: { current: 'complete' } });
+  assert.deepEqual(calls.revoke, ['blob:p3']);
+  assert.equal((await q.listActive())[0].parts[0].state, 'saved');
+});
+
+test('a part refused under the plain name too fails after two tries', async () => {
+  const { q, calls, deps } = setup();
+  const job = await q.enqueue(live(1));
+  deps.downloads.download = async (opts) => { calls.download.push(opts); throw new Error('no'); };
+  await q.handleRecPart({ requestId: job.id, part: 1, blobUrl: 'blob:p1', sizeBytes: 100, last: false });
+  assert.equal(calls.download.length, 2);
+  assert.deepEqual(calls.revoke, ['blob:p1']);
+  assert.equal((await q.listActive())[0].parts[0].state, 'failed');
+});
+
+test('a part that breaks off while being written, over its name, gets the plain name once', async () => {
+  for (const error of ['FILE_FAILED', 'FILE_NAME_TOO_LONG']) { // Firefox, Chromium
+    const { q, calls } = setup();
+    const job = await q.enqueue(live(1));
+    await q.handleRecPart({ requestId: job.id, part: 1, blobUrl: 'blob:p1', sizeBytes: 100, last: false });
+    const broke = (id) => q.handleDownloadChanged({ id, state: { current: 'interrupted' }, error: { current: error } });
+    await broke(100);
+    assert.equal(calls.download.at(-1).filename, 'recording (part 1).mp4');
+    assert.equal(calls.download.at(-1).url, 'blob:p1');
+    assert.deepEqual(calls.revoke, []);
+    await broke(101);
+    assert.equal(calls.download.length, 2);
+    assert.deepEqual(calls.revoke, ['blob:p1']);
+    assert.equal((await q.listActive())[0].parts[0].state, 'failed');
+  }
+});
+
+test('a part that breaks off for another reason is not saved twice', async () => {
+  const { q, calls } = setup();
+  const job = await q.enqueue(live(1));
+  await q.handleRecPart({ requestId: job.id, part: 1, blobUrl: 'blob:p1', sizeBytes: 100, last: false });
+  await q.handleDownloadChanged({ id: 100, state: { current: 'interrupted' }, error: { current: 'USER_CANCELED' } });
+  assert.equal(calls.download.length, 1);
+  assert.deepEqual(calls.revoke, ['blob:p1']);
+});
+
+test('polling sees a name failure the event missed', async () => {
+  const { q, calls, searchState } = setup();
+  const job = await q.enqueue(live(1));
+  await q.handleRecPart({ requestId: job.id, part: 1, blobUrl: 'blob:p1', sizeBytes: 100, last: false });
+  searchState[100] = { id: 100, state: 'interrupted', error: 'FILE_FAILED' };
+  await q.pollDirect();
+  assert.equal(calls.download.at(-1).filename, 'recording (part 1).mp4');
+  assert.deepEqual(calls.revoke, []);
+});
+
+test('after a worker restart, a part that failed over its name is saved again, not adopted', async () => {
+  const { q, calls, deps } = setup();
+  const job = await q.enqueue(live(1));
+  deps.downloads.download = () => new Promise(() => {}); // the worker dies before this answers
+  q.handleRecPart({ requestId: job.id, part: 1, blobUrl: 'blob:p1', sizeBytes: 100, last: false });
+  await sleep(20);
+  deps.downloads.search = async ({ url }) => (url ? [{ id: 55, state: 'interrupted', error: 'FILE_FAILED' }] : []);
+  deps.downloads.download = async (opts) => { calls.download.push(opts); return 200; };
+  refuseNames(deps, calls);
+  const q2 = createQueue(deps);
+  await q2.rehydrate();
+  const [part] = (await q2.listActive())[0].parts;
+  assert.equal(part.state, 'saving');
+  assert.equal(part.downloadId, 200);
+  assert.equal(part.filename, 'recording (part 1).mp4');
+  assert.deepEqual(calls.revoke, []);
 });
