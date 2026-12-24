@@ -236,8 +236,21 @@ class Page {
     }
   }
 
+  /**
+   * The popup may redraw a card between finding its button and pressing it. The
+   * move then fails, before the button goes down, so looking again (as
+   * Playwright does) can't click twice.
+   */
   async click(selector, { timeout = 30000 } = {}) {
-    await (await this.waitForSelector(selector, { timeout })).click();
+    const end = Date.now() + timeout;
+    for (;;) {
+      const el = await this.waitForSelector(selector, { timeout: Math.max(1, end - Date.now()) });
+      try {
+        return await el.click();
+      } catch (err) {
+        if (Date.now() >= end || !/move target out of bounds|no such node|stale element/.test(err.message)) throw err;
+      }
+    }
   }
 
   waitForTimeout(ms) { return sleep(ms); }
