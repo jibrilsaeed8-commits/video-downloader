@@ -48,8 +48,9 @@ install it. The build still writes `dist/opera` and the e2e run still accepts
 
 Full review: `docs/reviews/2026-12-13-REVIEW.md` (commit aa68e3e, 43 files).
 It found 1 critical, 12 warnings and 17 info items, plus 9 refactoring targets.
-The critical and warning items are fixed; the info items and the refactoring
-targets below are open.
+The critical and warning items are fixed. Most refactoring targets are done;
+what is left is listed below. 12 of the 17 info items are still open; the review
+file marks which are done.
 
 **Done well (keep these when refactoring):** the popup sends only ids, never URLs
 or filenames; the service worker checks who sent each message; the queue is
@@ -58,28 +59,31 @@ can drive them; filenames are sanitised; the popup DOM is built without
 innerHTML; the parsers are written for hostile input; blob URLs are revoked on
 every path.
 
-**Refactor (no behaviour change; the e2e suite must stay 26/26):**
-1. Split `service_worker.js` (804 lines) into capture store, frames, offscreen
-   client, popup API and a router.
-2. Split `sources.js` (669 lines): move the HLS/DASH/MP3 option builders and the
-   merges into their own modules, and remove the duplicated MP3 builders.
-3. Split `mpd-parser.js` into tokenizer, reader and piece matcher, and move both
-   parsers to `shared/`.
-4. Give `offscreen.js` a handler table like the service worker's, and delete the
-   dead `hls.probe` handler.
-5. Move live parts and history out of `downloads.js`.
-6. Share the duplicated helpers: `sendEntry` and the JSON helpers (YouTube and
-   Vimeo), `abortError`, `hostOf`, and the one-byte Range probe.
-7. Rename `hls*` names that also cover DASH, file and live jobs.
-8. Keep test-only hooks out of release builds: `debugLivePartLimits`, the popup
-   `?tab=` parameter, `message.tabId` and `portCount`.
-9. Fix style drift: `var` and ES5 functions in two files, and a redundant
-   `'use strict'`.
-
-The 17 info items (dead code, small leaks, comment drift) are in the review file.
-
-The 17 info items (dead code, small leaks, comment drift) are in the review file.
+**Refactor, still open (no behaviour change; the e2e suite must stay 26/26).**
+The numbers are the review's:
+- 3: the playlist and manifest parsers still live in `offscreen/`, although the
+  service worker imports them. The review suggested a `shared/` folder, which
+  `scripts/build.mjs` would also have to ship.
+- 6: `background/sources.js` and `background/queue-offscreen-hosts.js` still
+  have their own `hostOf` (they differ from the one in
+  `offscreen/http-helpers.js`), and the one-byte Range request is made in both
+  `background/file-check.js` and `offscreen/job-stream.js`.
+- 7: the `hls.*` message names, `reconcileHls` and `HLS_LOST_GRACE_MS` also cover
+  DASH, file and live jobs. Changing the message strings changes the protocol.
+- 8: keep test-only hooks out of release builds: `debugLivePartLimits`, the popup
+  `?tab=` parameter, `message.tabId` and `portCount`.
+- 9: `background/filename-core.js` and `offscreen/m3u8-parser.js` still use `var`.
 
 ## Known issues
 
-None open beyond the code review above.
+Open: the info items and refactoring targets above.
+
+### Known small issues
+
+Found during the refactor and deliberately not fixed:
+- The popup request router (`background/messages.js`) looks a handler up with
+  `handlers[type]` on a plain object, so an inherited name such as
+  `constructor` is treated as a handler. Only the extension's own popup can send
+  it.
+- The YouTube and Vimeo extractors' `sendEntry` (`content/extractor-util.js`)
+  has no `.catch` on its `sendMessage` promise.

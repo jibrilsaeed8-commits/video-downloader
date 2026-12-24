@@ -36,7 +36,10 @@ The run prints the browser and folder it used on its first line.
   - pages for DASH pieces named like files, UI sounds played through `<audio>`, and a dubbed audio track.
 
   Segments are delayed 150 ms each, so downloads take a couple of seconds.
-- `run.cjs` opens the popup as `popup/popup.html?tab=<tabId>` (the `?tab=` parameter points it at the test page's tab) and runs these 26 cases, in this order. The numbers stay as they are because `E2E_ONLY` uses them:
+- `harness.cjs` holds what the cases share: the skip, `check` and `expect` helpers, the `E2E_ONLY` filter, and `start()`, which checks the prerequisites, starts the fixture server and the browser with the extension loaded, and returns the environment the cases use. It opens the popup as `popup/popup.html?tab=<tabId>` (the `?tab=` parameter points it at the test page's tab).
+- `cases/` holds the cases, one file per area: `download.cjs` (1, 2, 3, 3b), `detection.cjs` (4–8, 11, 17), `media.cjs` (9, 10, 18, 25, 26), `hiding.cjs` (14, 16), `dash.cjs` (12, 13) and `live.cjs` (19–24).
+- `selector.cjs` provides the Playwright-style text selectors for the Firefox driver.
+- `run.cjs` starts the harness, loads the case files and runs these 26 cases, in this order. The order matters because cases share the master tab and the recording state, and the numbers stay as they are because `E2E_ONLY` uses them:
   - 1. separate-audio master: default 720p, MP4 with video + audio
   - 2. popup closed mid-download keeps progress
   - 3. clear list mid-download → Downloads strip, still completes
