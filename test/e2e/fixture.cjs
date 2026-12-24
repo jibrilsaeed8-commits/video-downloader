@@ -27,6 +27,8 @@
 //   /vertical.html  one fMP4 playlist with no master, like short-clip sites
 //                   serve: portrait 360x640, 25 s, no sound, every piece a byte
 //                   range of one .m4s file (init at its start). Served with Range.
+//   /names.html     a <video> MP4 file and a stream under one title made of
+//                   what file systems and browsers refuse (HOSTILE_TITLE)
 //   segments (*.ts) are delayed by SEGMENT_DELAY_MS so a download takes
 //   a couple of seconds (time to close the popup / clear the list).
 
@@ -38,7 +40,12 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v12');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v13');
+/**
+ * A leading dot, a family emoji held together by invisible joiners, Persian
+ * with its half-space, and far more than 255 bytes of Japanese.
+ */
+const HOSTILE_TITLE = '.家族 👨\u200d👩\u200d👧\u200d👦 می\u200cخواهم ' + '日本語の長い題名'.repeat(15);
 const STRICT_REFERER = 'http://127.0.0.1:' + PORT + '/';
 
 function ff(args) {
@@ -141,6 +148,9 @@ setTimeout(() => { document.title = 'E2E Sounds loaded'; }, 500);</script>`);
     '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="aud"',
     'v360.m3u8',
   ].join('\n') + '\n');
+  fs.writeFileSync(path.join(DIR, 'names.html'), `<!doctype html><meta charset="utf-8"><title>${HOSTILE_TITLE}</title>
+<video src="clip.mp4" preload="metadata" muted></video>
+<script>fetch('master.m3u8').then(r=>r.text()).finally(()=>{document.title+=' loaded'});</script>`);
   fs.writeFileSync(path.join(DIR, 'mov.html'), `<!doctype html><title>E2E Mov</title><p>E2E Mov</p>
 <video src="clipend.mov" preload="metadata" muted></video><video src="prores.mov" preload="metadata" muted></video>
 <script>document.title = 'E2E Mov loaded';</script>`);
@@ -263,4 +273,4 @@ function serve() {
   return new Promise((resolve) => server.listen(PORT, '127.0.0.1', () => resolve(server)));
 }
 
-module.exports = { build, serve, PORT, DIR };
+module.exports = { build, serve, PORT, DIR, HOSTILE_TITLE };
