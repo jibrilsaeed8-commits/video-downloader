@@ -5,6 +5,7 @@
  */
 
 import { h } from './popover.js';
+import { icon, mark } from './icons.js';
 import { optionLabel, sizeLabel, humanSize } from './format.js';
 import { thumbEl } from './card-thumb.js';
 import { detailsEl, BADGES } from './card-details.js';
@@ -32,9 +33,9 @@ function titleRow(source, view, name, a) {
       source.noSound ? h('span', { class: 'tag-nosound', text: 'no sound' }) : null));
   }
   row.appendChild(h('button', {
-    class: 'x-btn', title: 'Hide from list', 'aria-label': 'Hide from list', text: '✕',
+    class: 'x-btn', title: 'Hide from list', 'aria-label': 'Hide from list',
     onclick: () => a.hide(source.id),
-  }));
+  }, icon('close')));
   return row;
 }
 
@@ -42,7 +43,7 @@ function titleRow(source, view, name, a) {
 
 function addLocked(body, source, view, a) {
   body.appendChild(h('div', { class: 'state-line' },
-    h('span', { class: 'locked', text: '🔒 Locked by the site' }),
+    h('span', { class: 'locked' }, mark('lock', '🔒'), ' Locked by the site'),
     h('button', { class: 'link-btn', text: view.whyOpen ? 'Hide' : 'Why?', onclick: () => a.toggleWhy(source.id) })));
   if (view.whyOpen) body.appendChild(h('div', { class: 'why', text: source.locked.hint }));
 }
@@ -64,13 +65,13 @@ function addConfirm(body, source, option, view, a) {
 
 function addFailed(body, source, option, view, a) {
   body.appendChild(h('div', { class: 'state-line' },
-    h('span', { class: 'grow err', title: view.failed.error, text: '✕ ' + view.failed.error }),
+    h('span', { class: 'grow err', title: view.failed.error }, mark('close', '✕'), ' ' + view.failed.error),
     h('button', { class: 'btn', text: 'Retry', onclick: () => a.download(source, option && option.id, view.failed.mode || 'av', false) })));
 }
 
 function addFinished(body, source, view, a) {
   body.appendChild(h('div', { class: 'state-line' },
-    h('span', { class: 'grow ok', text: '✓ Downloaded' + (view.finished.sizeBytes ? ' · ' + humanSize(view.finished.sizeBytes) : '') }),
+    h('span', { class: 'grow ok' }, mark('check', '✓'), ' Downloaded' + (view.finished.sizeBytes ? ' · ' + humanSize(view.finished.sizeBytes) : '')),
     view.finished.downloadId != null ? h('button', { class: 'link-btn', text: 'Show', onclick: () => a.showFile(view.finished.downloadId) }) : null,
     h('button', { class: 'link-btn', text: 'Again', onclick: () => a.clearFinished(source.id) })));
 }

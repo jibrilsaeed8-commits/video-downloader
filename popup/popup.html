@@ -8,10 +8,10 @@
 <body>
   <header class="hdr">
     <span class="hdr-title" id="hdr-title">Video Downloader</span>
-    <button class="icon-btn" id="hdr-back" title="Back" aria-label="Back" hidden>&#x2190;</button>
+    <button class="icon-btn" id="hdr-back" title="Back" aria-label="Back" data-icon="back" hidden></button>
     <span class="hdr-spacer"></span>
-    <button class="icon-btn" id="hdr-refresh" title="Refresh list" aria-label="Refresh list">&#x27F3;</button>
-    <button class="icon-btn" id="hdr-close" title="Close" aria-label="Close">&#x2715;</button>
+    <button class="icon-btn" id="hdr-refresh" title="Refresh list" aria-label="Refresh list" data-icon="refresh"></button>
+    <button class="icon-btn" id="hdr-close" title="Close" aria-label="Close" data-icon="close"></button>
   </header>
 
   <main id="main">
@@ -29,12 +29,12 @@
   </main>
 
   <footer class="ftr">
-    <button class="icon-btn" id="ftr-settings" title="Settings" aria-label="Settings">&#x2699;</button>
+    <button class="icon-btn" id="ftr-settings" title="Settings" aria-label="Settings" data-icon="settings"></button>
     <span class="ftr-count" id="ftr-count"></span>
     <button class="text-btn" id="ftr-novideo">No video?</button>
-    <button class="icon-btn" id="ftr-history" title="History" aria-label="History">&#x1F552;</button>
-    <button class="icon-btn" id="ftr-folder" title="Open downloads folder" aria-label="Open downloads folder">&#x1F4C1;</button>
-    <button class="icon-btn" id="ftr-clear" title="Clear list" aria-label="Clear list">&#x1F5D1;</button>
+    <button class="icon-btn" id="ftr-history" title="History" aria-label="History" data-icon="history"></button>
+    <button class="icon-btn" id="ftr-folder" title="Open downloads folder" aria-label="Open downloads folder" data-icon="folder"></button>
+    <button class="icon-btn" id="ftr-clear" title="Clear list" aria-label="Clear list" data-icon="trash"></button>
   </footer>
 
   <div id="toast" class="toast" role="status" hidden></div>

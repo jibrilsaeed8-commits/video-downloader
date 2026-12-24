@@ -9,6 +9,7 @@ import { renderCard, needsConfirm, patchProgress } from './card.js';
 import { renderStrip } from './strip.js';
 import { closeIfDetached, closePopover } from './popover.js';
 import { ACTIVE, keepCard } from './keep-card.js';
+import { fillIcons } from './icons.js';
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -268,6 +269,7 @@ async function showView(name) {
 // ---------------------------------------------------------------- init
 
 async function init() {
+  fillIcons(document);
   const override = new URLSearchParams(location.search).get('tab');
   if (override) {
     state.tabId = parseInt(override, 10);

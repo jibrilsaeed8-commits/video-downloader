@@ -4,6 +4,7 @@
  */
 
 import { h } from './popover.js';
+import { mark } from './icons.js';
 import { progressText, progressFraction, recordingParts } from './format.js';
 
 /**
@@ -35,7 +36,7 @@ function patchRecording(text, job, suffix) {
   text.classList.toggle('saving', r.saving);
   const parts = r.saving
     ? ['Saving recording · ', h('b', { class: 'rec-time', text: r.time })]
-    : [h('span', { class: 'rec-dot', text: '●' }), ' Recording ', h('b', { class: 'rec-time', text: r.time }),
+    : [mark('record', '●', 'rec-dot'), ' Recording ', h('b', { class: 'rec-time', text: r.time }),
       r.meta && h('span', { class: 'rec-meta', text: ' · ' + r.meta })];
   if (suffix) parts.push(h('span', { class: 'rec-meta', text: suffix }));
   // Drop the gaps: replaceChildren would print a null as text.

@@ -4,6 +4,7 @@
  */
 
 import { h } from './popover.js';
+import { icon } from './icons.js';
 import { formatDuration } from './format.js';
 
 /** Site thumbnails that failed to load this session (shown as the frame instead). */
@@ -22,11 +23,11 @@ export function thumbEl(source, a) {
         if (a && a.thumbBroken) a.thumbBroken(source.id); // ask for a frame of the video
       }
       img.remove();
-      wrap.prepend(document.createTextNode('▶'));
+      wrap.prepend(icon('play'));
     });
     wrap.appendChild(img);
   } else {
-    wrap.appendChild(document.createTextNode('▶'));
+    wrap.appendChild(icon('play'));
   }
   if (source.favicon) {
     const ico = h('img', { class: 'site', src: source.favicon, alt: '' });

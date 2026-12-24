@@ -6,6 +6,7 @@
 import { h } from './popover.js';
 import { openListbox } from './listbox.js';
 import { openMenu } from './menu.js';
+import { icon, mark } from './icons.js';
 import { optionShort, optionLabel, optionUrl } from './format.js';
 
 /** The option the card shows: the picked one, else the source's default, else the first. */
@@ -50,19 +51,19 @@ function menuItems(source, option, view, a) {
 export function controlsRow(source, option, view, a) {
   const sel = h('button', {
     class: 'select', title: option ? optionLabel(option) : '', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
-  }, (option && option.container) || '', h('b', { text: selValue(option) }), '▾');
+  }, (option && option.container) || '', h('b', { text: selValue(option) }), icon('down'));
   sel.addEventListener('click', () => openListbox(sel, source.options, option && option.id, (id) => a.select(source.id, id)));
 
-  const more = h('button', { class: 'more', title: 'More', 'aria-label': 'More download options', 'aria-haspopup': 'menu', text: '▾' });
+  const more = h('button', { class: 'more', title: 'More', 'aria-label': 'More download options', 'aria-haspopup': 'menu' }, icon('down'));
   more.addEventListener('click', () => openMenu(more, menuItems(source, option, view, a)));
 
   return h('div', { class: 'ctl' },
-    h('button', { class: 'sq', title: 'Rename', 'aria-label': 'Rename', text: '✎', onclick: () => a.startRename(source.id) }),
+    h('button', { class: 'sq', title: 'Rename', 'aria-label': 'Rename', onclick: () => a.startRename(source.id) }, icon('rename')),
     sel,
     h('div', { class: 'split' },
       h('button', {
-        class: 'main' + (source.live ? ' rec' : ''), title: optionShort(option), text: source.live ? '● Record' : '⤓ Get',
+        class: 'main' + (source.live ? ' rec' : ''), title: optionShort(option),
         onclick: () => a.download(source, option.id, 'av', false),
-      }),
+      }, source.live ? mark('record', '●') : mark('download', '⤓'), source.live ? ' Record' : ' Get'),
       more));
 }
