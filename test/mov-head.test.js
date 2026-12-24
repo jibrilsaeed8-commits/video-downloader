@@ -97,3 +97,17 @@ test('movieInfo leaves an unknown duration (all ones) out', () => {
   const index = box('moov', join(mvhd(600, 0xffffffff), trak('vide', 640, 360)));
   assert.deepEqual(movieInfo(join(ftyp, index)), { duration: null, width: 640, height: 360, hasAudio: false });
 });
+
+test('movieInfo turns the size of a video filmed on its side, as a playing browser reports it', () => {
+  const sizeWith = (rotate, version) => {
+    const { width, height } = movieInfo(join(ftyp, box('moov', join(mvhd(1000, 2000), trak('vide', 1920, 1080, version, rotate)))));
+    return [width, height];
+  };
+  for (const version of [0, 1]) {
+    assert.deepEqual(sizeWith([0, 0x10000], version), [1080, 1920], '90 degrees');
+    assert.deepEqual(sizeWith([0, -0x10000], version), [1080, 1920], '270 degrees');
+    assert.deepEqual(sizeWith([-0x10000, 0], version), [1920, 1080], '180 degrees');
+    assert.deepEqual(sizeWith([0x10000, 0], version), [1920, 1080], 'not turned');
+    assert.deepEqual(sizeWith([0, 0], version), [1920, 1080], 'an empty matrix');
+  }
+});
