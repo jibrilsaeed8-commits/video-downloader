@@ -9,11 +9,11 @@
 - A Playwright Chromium build: `npx playwright-core install chromium`. On Ubuntu or Debian, `npx playwright-core install --with-deps chromium` also installs the system libraries it needs, which a small install or WSL doesn't have.
 - `ffmpeg` and `ffprobe` on PATH, with the encoders libx264, aac, prores, pcm_s16le and libmp3lame. Ubuntu's and Debian's package has them all. Fedora's own `ffmpeg-free` has no libx264: install the full `ffmpeg` from RPM Fusion.
 
-If any of these is missing, the run prints `SKIP e2e: …` and exits 0. With `E2E_REQUIRED=1` it exits 1 instead, so a run that has to happen can't pass by skipping; `test/linux/run.sh` sets it.
+If any of these is missing, the run prints `SKIP e2e: …` and exits 0. With `E2E_REQUIRED=1` it exits 1 instead, and also when no case ran (an `E2E_ONLY` number that doesn't exist), so a run that has to happen can't pass without testing; `test/linux/run.sh` sets it.
 
 ## On Linux
 
-`test/linux/setup-ubuntu.sh` installs all of the above on Ubuntu 24.04, and `test/linux/run.sh` runs the unit tests and these cases in Chromium and Firefox (see the main README). By hand it is `npm run e2e` as on Windows, with one exception:
+`test/linux/setup-ubuntu.sh` installs all of the above except `npm i` on Ubuntu 24.04, and `test/linux/run.sh` runs the unit tests and these cases in Chromium and Firefox (see the main README). By hand it is `npm run e2e` as on Windows: the run finds the script's Chromium in `/ms-playwright` when your home folder has none. There is one exception:
 
 A Snap browser (Ubuntu's own Firefox and Chromium) has a private `/tmp`, so it can't see the profile, add-on and download folders of the run, and the run skips. Use Mozilla's deb package, or put the temporary files in a folder in your home folder that is not hidden:
 

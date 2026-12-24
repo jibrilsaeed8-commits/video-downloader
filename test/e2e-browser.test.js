@@ -96,6 +96,20 @@ test("Playwright's Chromium is found on ARM64 Linux too", () => {
   assert.equal(got.exe, exe);
 });
 
+test('on Linux, the Chromium setup-ubuntu.sh puts in /ms-playwright is found when the home folder has none', () => {
+  const shared = '/ms-playwright/chromium-1259/chrome-linux64/chrome';
+  const own = '/home/u/.cache/ms-playwright/chromium-1200/chrome-linux64/chrome';
+  const find = (env, ...paths) => findBrowser('', {
+    platform: 'linux', env, home: '/home/u',
+    exists: (p) => paths.some((x) => x === p || x.startsWith(p + '/')),
+    readdir: (dir) => paths.filter((x) => x.startsWith(dir + '/')).map((x) => x.slice(dir.length + 1).split('/')[0]),
+  }).exe;
+  assert.equal(find({}, shared), shared);
+  assert.equal(find({}, '/home/u/.cache/ms-playwright/ffmpeg-1011/ffmpeg-linux', shared), shared, 'a home folder without Chromium');
+  assert.equal(find({}, own, shared), own, 'the home folder comes first');
+  assert.equal(find({ PLAYWRIGHT_BROWSERS_PATH: '/elsewhere' }, shared), null, 'the variable is taken at its word');
+});
+
 test('isSnap knows a Snap by its folder, and Ubuntu\'s /usr/bin stub by what it starts', () => {
   const stub = () => Buffer.from('#!/bin/sh\nexec /snap/bin/firefox "$@"\n');
   const deb = () => Buffer.from('#!/bin/sh\nexec /usr/lib/firefox/firefox "$@"\n');
@@ -122,4 +136,18 @@ test('a skipped e2e run exits 0, or 1 when E2E_REQUIRED=1', () => {
   const required = run({ E2E_REQUIRED: '1' });
   assert.match(required.stdout, /^SKIP e2e: no browser at/);
   assert.equal(required.status, 1);
+});
+
+test('with E2E_REQUIRED=1 a run in which no case ran exits 1 and names E2E_ONLY', () => {
+  // run.cjs ends with process.exit(0) when nothing failed, and so does this.
+  const run = (required, ran) => spawnSync(process.execPath, ['-e', `
+    const h = require(${JSON.stringify(fileURLToPath(new URL('./e2e/harness.cjs', import.meta.url)))});
+    h.failIfNothingRan();
+    ${ran ? "h.results.push(['99. a case', true]);" : ''}
+    process.exit(0);`], { encoding: 'utf8', env: { ...process.env, E2E_REQUIRED: required, E2E_ONLY: '99' } });
+  const nothing = run('1', false);
+  assert.equal(nothing.status, 1, nothing.stderr);
+  assert.match(nothing.stdout, /no case ran.*E2E_ONLY=99/);
+  assert.equal(run('1', true).status, 0);
+  assert.equal(run('', false).status, 0);
 });

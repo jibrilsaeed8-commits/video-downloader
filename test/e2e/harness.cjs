@@ -18,6 +18,18 @@ function skip(why) {
   process.exit(process.env.E2E_REQUIRED === '1' ? 1 : 0);
 }
 
+/**
+ * With E2E_REQUIRED=1, also fail a run that ends well but ran no case, which is
+ * what an E2E_ONLY number that doesn't exist gives.
+ */
+function failIfNothingRan() {
+  process.on('exit', (code) => {
+    if (code !== 0 || results.length || process.env.E2E_REQUIRED !== '1') return;
+    console.log('FAIL e2e: no case ran' + (ONLY.length ? ' (E2E_ONLY=' + process.env.E2E_ONLY + ' matches none)' : ''));
+    process.exitCode = 1;
+  });
+}
+
 /** The encoders fixture.cjs needs that this output of `ffmpeg -encoders` does not list. */
 function missingEncoders(listing) {
   const have = new Set([...listing.matchAll(/^ [VAS][A-Z.]{5} (\S+)/gm)].map((m) => m[1]));
@@ -75,6 +87,7 @@ async function start() {
     if (missing.length) skip('this ffmpeg has no ' + missing.join(', ') + ' encoder (on Fedora, install the full ffmpeg from RPM Fusion)');
   }
 
+  failIfNothingRan();
   fixture.build();
   const server = await fixture.serve();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vdl-e2e-'));
@@ -164,4 +177,4 @@ async function start() {
   }
 }
 
-module.exports = { start, results, missingEncoders };
+module.exports = { start, results, missingEncoders, failIfNothingRan };
