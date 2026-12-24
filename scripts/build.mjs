@@ -13,6 +13,26 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+/**
+ * The oldest Node that runs everything in this repository: zlib.crc32 (used
+ * below), the file pattern in `npm test`, and the global WebSocket of the
+ * Firefox e2e run. package.json's "engines" says the same. The build alone needs
+ * only zlib.crc32, which Node 20 also has from 20.15 on.
+ */
+export const MIN_NODE = '22.2';
+
+/** What to tell someone whose Node (a version like "18.19.1") is too old for the build, or ''. */
+export function nodeProblem(version, crc32) {
+  if (crc32) return '';
+  return `This needs Node ${MIN_NODE} or newer, and this is Node ${version}. Linux distributions often ship an older one: see https://nodejs.org/en/download`;
+}
+
+// Runs before anything else. The imports above load on every Node with ES
+// modules; keep it so (import { crc32 } from 'node:zlib' would fail first, with
+// a message that doesn't say why).
+const tooOld = nodeProblem(process.versions.node, zlib.crc32);
+if (tooOld) { console.error(tooOld); process.exit(1); }
+
 /** Browsers this script builds for. */
 export const TARGETS = ['chrome', 'edge', 'opera', 'firefox'];
 

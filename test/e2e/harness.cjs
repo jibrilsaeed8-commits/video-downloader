@@ -6,15 +6,34 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const fixture = require('./fixture.cjs');
-const { findBrowser } = require('./browser.cjs');
+const { findBrowser, isSnap } = require('./browser.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const EXT = process.env.E2E_EXT ? path.resolve(ROOT, process.env.E2E_EXT) : ROOT;
 const BASE = 'http://127.0.0.1:' + fixture.PORT + '/';
 
+/** Stop because something is missing. E2E_REQUIRED=1 makes that a failure (exit 1). */
 function skip(why) {
   console.log('SKIP e2e: ' + why);
-  process.exit(0);
+  process.exit(process.env.E2E_REQUIRED === '1' ? 1 : 0);
+}
+
+/**
+ * With E2E_REQUIRED=1, also fail a run that ends well but ran no case, which is
+ * what an E2E_ONLY number that doesn't exist gives.
+ */
+function failIfNothingRan() {
+  process.on('exit', (code) => {
+    if (code !== 0 || results.length || process.env.E2E_REQUIRED !== '1') return;
+    console.log('FAIL e2e: no case ran' + (ONLY.length ? ' (E2E_ONLY=' + process.env.E2E_ONLY + ' matches none)' : ''));
+    process.exitCode = 1;
+  });
+}
+
+/** The encoders fixture.cjs needs that this output of `ffmpeg -encoders` does not list. */
+function missingEncoders(listing) {
+  const have = new Set([...listing.matchAll(/^ [VAS][A-Z.]{5} (\S+)/gm)].map((m) => m[1]));
+  return ['libx264', 'aac', 'prores', 'pcm_s16le', 'libmp3lame'].filter((name) => !have.has(name));
 }
 
 const results = [];
@@ -39,7 +58,7 @@ function streams(file) {
 }
 
 /**
- * Check the prerequisites (exits 0 with a SKIP message when one is missing),
+ * Check the prerequisites (skips with a message when one is missing),
  * start the fixture server and the browser with the extension loaded, and
  * return the environment the case files use: { check, expect, streams, sw,
  * files, dlDir, openPage, openPopup, readyToDownload, cardText, waitFor,
@@ -54,10 +73,21 @@ async function start() {
   }
   if (!fs.existsSync(path.join(EXT, 'manifest.json'))) skip('no manifest.json in ' + EXT + ' (run npm run build first?)');
   const exe = browser.exe;
+  if (browser.engine === 'gecko' && typeof WebSocket === 'undefined') {
+    skip('driving Firefox needs Node 22.2 or newer, and this is Node ' + process.versions.node);
+  }
+  if (isSnap(exe) && /^\/tmp(\/|$)/.test(os.tmpdir())) {
+    skip(exe + ' is a Snap, which cannot see /tmp: set TMPDIR to a non-hidden folder in your home folder (see test/e2e/README.md)');
+  }
   for (const tool of ['ffmpeg', 'ffprobe']) {
     if (spawnSync(tool, ['-version']).status !== 0) skip(tool + ' not on PATH');
   }
+  if (!fs.existsSync(path.join(fixture.DIR, 'DONE'))) {
+    const missing = missingEncoders(spawnSync('ffmpeg', ['-hide_banner', '-encoders']).stdout.toString());
+    if (missing.length) skip('this ffmpeg has no ' + missing.join(', ') + ' encoder (on Fedora, install the full ffmpeg from RPM Fusion)');
+  }
 
+  failIfNothingRan();
   fixture.build();
   const server = await fixture.serve();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vdl-e2e-'));
@@ -107,7 +137,10 @@ async function start() {
       const popup = await ctx.newPage();
       await popup.setViewportSize({ width: 380, height: 600 });
       popup.on('pageerror', (e) => console.log('     [popup error] ' + e.message));
-      await popup.goto(`${extBase}popup/popup.html?tab=${tabId}`);
+      const url = `${extBase}popup/popup.html?tab=${tabId}`;
+      await popup.goto(url);
+      // On a busy machine Firefox's new tab can still be about:blank here, which also counts as loaded.
+      await popup.waitForFunction((u) => location.href === u && document.readyState === 'complete', url);
       return popup;
     }
     /** Wait for the master card's Download button (pressing "Again" if it shows ✓ Downloaded). */
@@ -144,4 +177,4 @@ async function start() {
   }
 }
 
-module.exports = { start, results };
+module.exports = { start, results, missingEncoders, failIfNothingRan };

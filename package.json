@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Dev-only manifest for tests; the extension itself has no npm dependencies.",
+  "engines": {
+    "node": ">=22.2"
+  },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "e2e": "node test/e2e/run.cjs",

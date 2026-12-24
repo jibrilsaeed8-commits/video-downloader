@@ -34,12 +34,12 @@ A Chrome, Edge and Firefox MV3 browser extension that detects and downloads vide
 | Firefox 128+ | Supported from the `dist/firefox` build; the end-to-end suite passes on Firefox 162 |
 | Opera, Opera GX | Not tested, and no plan to test it |
 
-Tested on Windows only so far; Linux is planned.
+Works on Windows and Linux. On 2026-12-24 both suites passed on Ubuntu 24.04: 384 of 384 unit tests, and 26 of 26 end-to-end cases in each of Chromium 160, Firefox 162 and Firefox ESR 153. Those were ordinary (deb) packages and Playwright's Chromium; Snap and Flatpak browsers were not run (see [Linux](#linux)).
 
 ### Prerequisites
 
 - Chrome or Edge with **Developer mode** enabled at `chrome://extensions` (the source folder loads as it is), or Firefox 128+ with the `dist/firefox` build
-- Node.js is **not required** to load the source folder in Chrome or Edge; it is only needed for `npm run build` (Firefox and store packages), the unit tests and the end-to-end tests
+- Node.js 22.2 or newer, but **not** to load the source folder in Chrome or Edge; it is only needed for `npm run build` (Firefox and store packages), the unit tests and the end-to-end tests. On Linux, check `node --version`: the `nodejs` package of Ubuntu 24.04 (Node 18) is too old for all of them, and that of Debian 13 (Node 20.19) has what the build needs but is too old for the tests. If yours is too old, get Node from [nodejs.org](https://nodejs.org/en/download)
 
 ### 1. Get the source
 
@@ -56,14 +56,33 @@ vendor/ffmpeg/ffmpeg-core.js
 vendor/ffmpeg/ffmpeg-core.wasm
 ```
 
-See `vendor/ffmpeg/README.md` for the exact CDN URLs and a download snippet.
+See `vendor/ffmpeg/README.md` for the exact CDN URLs and a download snippet for bash and for PowerShell.
 
 ### 3. Load the extension unpacked
 
-1. Open `chrome://extensions` in Chrome.
+In Chrome or Edge:
+
+1. Open `chrome://extensions` (`edge://extensions` in Edge).
 2. Enable **Developer mode** (toggle in the top-right corner).
 3. Click **Load unpacked** and select the `video-download-extension` folder.
 4. The Video Downloader icon appears in the toolbar.
+
+In Firefox:
+
+1. Run `npm run build -- firefox`.
+2. Open `about:debugging` > **This Firefox** > **Load Temporary Add-on**.
+3. Pick `manifest.json` in `dist/firefox`, or `dist/video-downloader-firefox-<version>.zip`. Both load the same add-on. Firefox removes a temporary add-on when it closes, so load it again after a restart.
+
+### Linux
+
+The steps are the same; what differs is which folders the browser can read. That depends on how it was installed:
+
+- **deb package** (Google's, Microsoft's or Mozilla's): nothing to watch for. The folder can be anywhere you can read.
+- **Snap** (Ubuntu's own Firefox and Chromium): keep the folder in your home folder and not in a hidden one (`~/video-download-extension` is fine, `~/.local/…` is not). A Snap can't see `/tmp`.
+- **Flatpak Firefox**: pick the **zip**, not `manifest.json`. The sandbox shows Firefox only the one file you pick, so with `manifest.json` the add-on is listed, but has no icon and does nothing ([Mozilla bug 1852990](https://bugzilla.mozilla.org/show_bug.cgi?id=1852990)). The other way is to keep the folder in `~/Downloads`, which the Flatpak can read.
+- **Flatpak Chrome or Edge**: keep the folder in `~/Downloads` or `~/Documents`, which their sandboxes can read.
+
+The Snap and Flatpak notes come from the packages' published permissions and Mozilla's bug reports, not from a run in those packages. What was run, in Mozilla's deb: the zip works when it is the only file Firefox can see, and `manifest.json` on its own gives the dead add-on.
 
 ---
 
@@ -231,6 +250,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - **DRM-protected content** (Widevine, PlayReady, FairPlay) — Cannot be downloaded by any browser extension. The decryption keys never leave the trusted execution environment.
 - **Authenticated / cookie-gated HLS** — Segment requests that require session cookies may fail if the offscreen document's fetch context does not share the page's cookie jar.
 - **Live streams** — A live DASH manifest is placed by its clock (`availabilityStartTime`) against your computer's clock, one piece behind the newest, so a clock more than one piece off can miss pieces. Live DASH with SegmentBase (one growing file) can't be recorded. A browser restart or crash mid-recording loses the part in progress (parts already saved are kept). Ads a site stitches into the stream are recorded too.
+- **Long names on an encrypted home folder (Linux)** — eCryptfs, which some older Ubuntu installs use for the home folder, allows shorter file names than other disks. A long title in a non-Latin script may open a Save dialog or fail to save there; a shorter name fixes it.
 
 ---
 
@@ -267,7 +287,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 
 No build step is required. Edit any `.js` file and reload the extension at `chrome://extensions` (click the ↺ reload icon next to the extension).
 
-To make the store packages, run `npm run build` (or `npm run build -- edge` for one browser). It writes `dist/<browser>/`, which loads unpacked, and `dist/video-downloader-<browser>-<version>.zip` for the store, from the same source. The source folder loads in Chrome and Edge as it is; Firefox needs `dist/firefox` (load it at `about:debugging` > This Firefox > Load Temporary Add-on, picking its `manifest.json`). Its manifest runs the background in an event page (`background/background.html`), since Firefox has no extension service workers, and `background/offscreen-host.js` puts the offscreen page in a hidden iframe there, since Firefox has no `offscreen` API. Only the extension's own folders, `manifest.json` and `LICENSE` go in; tests, docs and `node_modules` stay out. The ffmpeg.wasm files must be in `vendor/ffmpeg/` first.
+To make the store packages, run `npm run build` (or `npm run build -- edge` for one browser). It writes `dist/<browser>/`, which loads unpacked, and `dist/video-downloader-<browser>-<version>.zip` for the store, from the same source. The source folder loads in Chrome and Edge as it is; Firefox needs `dist/firefox` (load it at `about:debugging` > This Firefox > Load Temporary Add-on, picking its `manifest.json` or the zip). Its manifest runs the background in an event page (`background/background.html`), since Firefox has no extension service workers, and `background/offscreen-host.js` puts the offscreen page in a hidden iframe there, since Firefox has no `offscreen` API. Only the extension's own folders, `manifest.json` and `LICENSE` go in; tests, docs and `node_modules` stay out. The ffmpeg.wasm files must be in `vendor/ffmpeg/` first.
 
 **Manual smoke test checklist:**
 
@@ -281,19 +301,35 @@ To make the store packages, run `npm run build` (or `npm run build -- edge` for 
 
 ### Tests
 
-```powershell
+```sh
 npm test        # unit tests (node --test), no install needed
 npm i           # once: dev-only playwright-core for the end-to-end tests
 npm run e2e     # loads the extension in Playwright's Chromium against a local HLS fixture
+npm run test:linux   # both suites on Ubuntu 24.04 in Docker; without Docker, it says how to run them in WSL
 ```
+
+All of them need Node 22.2 or newer (`npm run build` alone also accepts Node 20.15 and later 20.x).
 
 To run the end-to-end tests in another browser, set `E2E_BROWSER` (`edge`, `firefox`, or a path to the browser), and set `E2E_EXT=dist/edge` to test a built folder. Firefox runs over WebDriver BiDi (Firefox 138+), with no Playwright download:
 
 ```powershell
-$env:E2E_BROWSER = 'edge'; $env:E2E_EXT = 'dist/edge'; npm run e2e
+$env:E2E_BROWSER = 'edge'; $env:E2E_EXT = 'dist/edge'; npm run e2e     # Windows (PowerShell)
+```
+
+```sh
+E2E_BROWSER=edge E2E_EXT=dist/edge npm run e2e     # Linux
 ```
 
 `npm run e2e` needs a Playwright Chromium build (`npx playwright-core install chromium`) and `ffmpeg`/`ffprobe` on PATH; it skips with a message if any is missing. See `test/e2e/README.md`.
+
+To run everything on Linux without Docker (on Ubuntu 24.04, also inside WSL), from the repository root:
+
+```sh
+sudo bash test/linux/setup-ubuntu.sh   # once: ffmpeg, Firefox, Node and Chromium; add --dry-run to only see the commands
+bash test/linux/run.sh                 # unit tests, build, then end-to-end in Chromium and Firefox
+```
+
+From Windows, put `wsl -d Ubuntu-24.04 -u root --` in front and leave out `sudo`. `run.sh` tests a copy on Linux's own disk, so it also works on a Windows folder.
 
 
 ## Credits

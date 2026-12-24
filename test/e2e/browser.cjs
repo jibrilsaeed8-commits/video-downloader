@@ -1,5 +1,6 @@
 // Which browser binary the e2e run drives, from E2E_BROWSER:
-//   (unset) or "chromium"  the newest Playwright Chromium build (the default)
+//   (unset) or "chromium"  the newest Playwright Chromium build (the default);
+//                          on Linux also the one setup-ubuntu.sh installs
 //   "edge"                 Microsoft Edge, from its usual install folders
 //   "opera"                Opera, then Opera GX, from their usual install folders
 //   "firefox"              Firefox, from its usual install folders (driven over
@@ -37,22 +38,25 @@ function installPaths(name, platform, env) {
   return (table[name] && table[name][platform]) || [];
 }
 
-/** Where Playwright keeps its browser builds on this platform. */
-function playwrightRoot(platform, env, home) {
-  if (env.PLAYWRIGHT_BROWSERS_PATH) return env.PLAYWRIGHT_BROWSERS_PATH;
-  if (platform === 'win32') return `${env.LOCALAPPDATA || home + '/AppData/Local'}/ms-playwright`;
-  if (platform === 'darwin') return `${home}/Library/Caches/ms-playwright`;
-  return `${home}/.cache/ms-playwright`;
+/**
+ * Where Playwright's browser builds can be on this platform, best first. The
+ * second Linux folder is where test/linux/setup-ubuntu.sh puts them, for every
+ * user of the machine.
+ */
+function playwrightRoots(platform, env, home) {
+  if (env.PLAYWRIGHT_BROWSERS_PATH) return [env.PLAYWRIGHT_BROWSERS_PATH];
+  if (platform === 'win32') return [`${env.LOCALAPPDATA || home + '/AppData/Local'}/ms-playwright`];
+  if (platform === 'darwin') return [`${home}/Library/Caches/ms-playwright`];
+  return [`${home}/.cache/ms-playwright`, '/ms-playwright'];
 }
 
-function findPlaywrightChromium(platform, env, home, exists, readdir) {
-  const root = playwrightRoot(platform, env, home);
+function findPlaywrightChromium(root, exists, readdir) {
   if (!exists(root)) return null;
   const dirs = readdir(root).filter((d) => /^chromium-\d+$/.test(d))
     .sort((a, b) => parseInt(b.split('-')[1], 10) - parseInt(a.split('-')[1], 10));
   for (const d of dirs) {
     for (const rel of ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-linux/chrome', 'chrome-linux64/chrome',
-      'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
+      'chrome-linux-arm64/chrome', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
       const p = `${root}/${d}/${rel}`;
       if (exists(p)) return p;
     }
@@ -75,7 +79,8 @@ function findBrowser(choice, opts = {}) {
   const key = want.toLowerCase();
 
   if (!want || key === 'chromium') {
-    const exe = findPlaywrightChromium(platform, env, home, exists, readdir);
+    let exe = null;
+    for (const root of playwrightRoots(platform, env, home)) exe = exe || findPlaywrightChromium(root, exists, readdir);
     return exe ? { exe, name: 'chromium', engine: 'chromium' }
       : { exe: null, error: 'no Playwright Chromium found (npx playwright-core install chromium)' };
   }
@@ -88,4 +93,14 @@ function findBrowser(choice, opts = {}) {
   return { exe: want, name, engine: /firefox/i.test(name) ? 'gecko' : 'chromium' };
 }
 
-module.exports = { findBrowser };
+/**
+ * Whether this browser is a Snap, which has a private /tmp. Ubuntu's own
+ * /usr/bin/firefox and /usr/bin/chromium-browser are scripts that start one.
+ */
+function isSnap(exe, readFile = fs.readFileSync) {
+  if (exe.startsWith('/snap/')) return true;
+  if (!exe.startsWith('/usr/bin/')) return false;
+  try { return readFile(exe).subarray(0, 4096).includes('/snap/bin/'); } catch { return false; }
+}
+
+module.exports = { findBrowser, isSnap };

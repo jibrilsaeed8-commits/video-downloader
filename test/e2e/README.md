@@ -4,16 +4,29 @@
 
 ## Requirements
 
+- Node 22.2 or newer (the Firefox driver uses Node's own `WebSocket`)
 - `npm i` (installs the dev dependency `playwright-core`)
-- A Playwright Chromium build: `npx playwright-core install chromium`
-- `ffmpeg` and `ffprobe` on PATH
+- A Playwright Chromium build: `npx playwright-core install chromium`. On Ubuntu or Debian, `npx playwright-core install --with-deps chromium` also installs the system libraries it needs, which a small install or WSL doesn't have.
+- `ffmpeg` and `ffprobe` on PATH, with the encoders libx264, aac, prores, pcm_s16le and libmp3lame. Ubuntu's and Debian's package has them all. Fedora's own `ffmpeg-free` has no libx264: install the full `ffmpeg` from RPM Fusion.
 
-If any of these is missing, the run prints `SKIP e2e: …` and exits 0.
+If any of these is missing, the run prints `SKIP e2e: …` and exits 0. With `E2E_REQUIRED=1` it exits 1 instead, and also when no case ran (an `E2E_ONLY` number that doesn't exist), so a run that has to happen can't pass without testing; `test/linux/run.sh` sets it.
+
+## On Linux
+
+`test/linux/setup-ubuntu.sh` installs all of the above except `npm i` on Ubuntu 24.04, and `test/linux/run.sh` runs the unit tests and these cases in Chromium and Firefox (see the main README). By hand it is `npm run e2e` as on Windows: the run finds the script's Chromium in `/ms-playwright` when your home folder has none. There is one exception:
+
+A Snap browser (Ubuntu's own Firefox and Chromium) has a private `/tmp`, so it can't see the profile, add-on and download folders of the run, and the run skips. Use Mozilla's deb package, or put the temporary files in a folder in your home folder that is not hidden:
+
+```sh
+mkdir -p ~/vdl-e2e && TMPDIR=$HOME/vdl-e2e E2E_BROWSER=firefox npm run e2e
+```
+
+This second way has not been tried on a Snap yet.
 
 ## Choosing the browser and the folder
 
 - `E2E_BROWSER=edge` drives Microsoft Edge, `E2E_BROWSER=firefox` drives Firefox, `E2E_BROWSER=opera` drives Opera (then Opera GX), each from its usual install folder. Any other value is a path to a browser binary (Firefox when its file name says so). Unset, the run uses Playwright's Chromium. `browser.cjs` holds the list of install folders.
-- Firefox is driven by `bidi.cjs` over WebDriver BiDi, since Playwright can't load Firefox add-ons. It offers the part of Playwright's API the cases use, so the same 26 cases run there. It needs Firefox 138 or later. It installs a temporary copy of the add-on with the Firefox manifest and a blank `e2e-helper.html` page, which stands in for the service worker when a case reads extension storage. `E2E_FF_IDLE_MS=5000` (Firefox only; unset or 0 keeps Firefox's own 30 s) shortens the event-page idle timeout, to check that long jobs keep the background alive.
+- Firefox is driven by `bidi.cjs` over WebDriver BiDi, since Playwright can't load Firefox add-ons. It offers the part of Playwright's API the cases use, so the same 27 cases run there. It needs Firefox 138 or later. It installs a temporary copy of the add-on with the Firefox manifest and a blank `e2e-helper.html` page, which stands in for the service worker when a case reads extension storage. `E2E_FF_IDLE_MS=5000` (Firefox only; unset or 0 keeps Firefox's own 30 s) shortens the event-page idle timeout, to check that long jobs keep the background alive.
 - Branded Google Chrome 137 and later ignores `--load-extension`, so to test in Chrome, pass the path to a Chrome for Testing build.
 - `E2E_EXT=dist/edge` loads a folder made by `npm run build` instead of the source folder, to check the package the store gets.
 - `E2E_ONLY=25` runs only case 25 (`"25,7"` for several). The number is the part of the case name before the first dot, so `3b` works too.
@@ -37,9 +50,9 @@ The run prints the browser and folder it used on its first line.
 
   Segments are delayed 150 ms each, so downloads take a couple of seconds.
 - `harness.cjs` holds what the cases share: the skip, `check` and `expect` helpers, the `E2E_ONLY` filter, and `start()`, which checks the prerequisites, starts the fixture server and the browser with the extension loaded, and returns the environment the cases use. It opens the popup as `popup/popup.html?tab=<tabId>` (the `?tab=` parameter points it at the test page's tab).
-- `cases/` holds the cases, one file per area: `download.cjs` (1, 2, 3, 3b), `detection.cjs` (4–8, 11, 17), `media.cjs` (9, 10, 18, 25, 26), `hiding.cjs` (14, 16), `dash.cjs` (12, 13) and `live.cjs` (19–24).
+- `cases/` holds the cases, one file per area: `download.cjs` (1, 2, 3, 3b), `detection.cjs` (4–8, 11, 17), `media.cjs` (9, 10, 18, 25, 26), `hiding.cjs` (14, 16), `dash.cjs` (12, 13), `live.cjs` (19–24) and `names.cjs` (27).
 - `selector.cjs` provides the Playwright-style text selectors for the Firefox driver.
-- `run.cjs` starts the harness, loads the case files and runs these 26 cases, in this order. The order matters because cases share the master tab and the recording state, and the numbers stay as they are because `E2E_ONLY` uses them:
+- `run.cjs` starts the harness, loads the case files and runs these 27 cases, in this order. The order matters because cases share the master tab and the recording state, and the numbers stay as they are because `E2E_ONLY` uses them:
   - 1. separate-audio master: default 720p, MP4 with video + audio
   - 2. popup closed mid-download keeps progress
   - 3. clear list mid-download → Downloads strip, still completes
@@ -66,5 +79,6 @@ The run prints the browser and folder it used on its first line.
   - 23. live DASH: Record, Stop, one MP4 with video + audio
   - 24. Record as MP3 saves a live stream as an MP3
   - 22. a stream download finishes while a recording runs
+  - 27. a long, hostile title still names a direct file and a stream
 
 The run exits 1 if any case fails.
