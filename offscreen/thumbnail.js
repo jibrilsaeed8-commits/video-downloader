@@ -27,6 +27,8 @@ const FILE_BYTES = 4 * 1024 * 1024;
 /** Most bytes read for an index that comes after the media data (hours of video fit). */
 const INDEX_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 20_000;
+/** How far in ffmpeg looks for a frame when the length isn't known, in seconds. */
+const FFMPEG_SEEK = 1;
 /** A DASH frame comes from this many pieces: init + first piece (a list with no init: two pieces). */
 const THUMB_PIECES = 2;
 
@@ -121,17 +123,29 @@ function dataUrlOf(bytes, type) {
   });
 }
 
-/** ffmpeg fallback for MPEG-TS segments. */
-async function frameWithFfmpeg(parts) {
+/**
+ * ffmpeg fallback: MPEG-TS segments, and codecs the <video> element can't decode.
+ * @param {Uint8Array[]} parts
+ * @param {number|null} [duration]  the video's length in seconds, when known
+ */
+async function frameWithFfmpeg(parts, duration) {
   const ffmpeg = await getFFmpeg();
   const inFile = 'thumb_in_' + Date.now();
   const outFile = inFile + '.jpg';
+  // No abort signal: aborting terminates the shared ffmpeg worker, which a
+  // download may have started using meanwhile. One segment decodes quickly.
+  const frameAt = async (seek) => {
+    await execAbortable(ffmpeg, [...seek, '-i', inFile, '-frames:v', '1', '-vf', 'scale=' + WIDTH + ':-2', '-q:v', '5', outFile]);
+    return dataUrlOf(toBytes(await ffmpeg.readFile(outFile)), 'image/jpeg');
+  };
   try {
     await ffmpeg.writeFile(inFile, new Uint8Array(await new Blob(parts).arrayBuffer()));
-    // No abort signal: aborting terminates the shared ffmpeg worker, which a
-    // download may have started using meanwhile. One segment decodes quickly.
-    await execAbortable(ffmpeg, ['-i', inFile, '-frames:v', '1', '-vf', 'scale=' + WIDTH + ':-2', '-q:v', '5', outFile]);
-    return await dataUrlOf(toBytes(await ffmpeg.readFile(outFile)), 'image/jpeg');
+    const t = duration > 0 ? frameTime(duration) : FFMPEG_SEEK;
+    try {
+      return await frameAt(['-ss', String(t)]);
+    } catch {
+      return await frameAt([]); // the fetched part ends before `t`: take the first frame
+    }
   } catch {
     return null;
   } finally {
@@ -183,7 +197,7 @@ export async function grabFrame(target, ffmpegFree) {
       const frame = await frameFromBytes([head], ctrl.signal);
       if (frame) return { ...info, ...frame };
       if (!ffmpegFree()) return { dataUrl: null, busy: true };
-      return { ...info, dataUrl: await frameWithFfmpeg([head]) };
+      return { ...info, dataUrl: await frameWithFfmpeg([head], info.duration) };
     }
     const { parts, fmp4 } = target.kind === 'dash'
       ? { parts: await dashParts(target.url, target.key, ctrl.signal), fmp4: true }
