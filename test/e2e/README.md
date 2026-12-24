@@ -9,7 +9,7 @@
 - A Playwright Chromium build: `npx playwright-core install chromium`. On Ubuntu or Debian, `npx playwright-core install --with-deps chromium` also installs the system libraries it needs, which a small install or WSL doesn't have.
 - `ffmpeg` and `ffprobe` on PATH, with the encoders libx264, aac, prores, pcm_s16le and libmp3lame. Ubuntu's and Debian's package has them all. Fedora's own `ffmpeg-free` has no libx264: install the full `ffmpeg` from RPM Fusion.
 
-If any of these is missing, the run prints `SKIP e2e: …` and exits 0. With `E2E_REQUIRED=1` it exits 1 instead, and also when no case ran (an `E2E_ONLY` number that doesn't exist), so a run that has to happen can't pass without testing; `test/linux/run.sh` sets it.
+If any of these is missing, the run prints `SKIP e2e: …` and exits 0. With `E2E_REQUIRED=1` it exits 1 instead, and also when no case ran at all (`E2E_ONLY` names only numbers that don't exist), so a run that has to happen can't pass without testing; `test/linux/run.sh` sets it.
 
 ## On Linux
 
@@ -21,7 +21,7 @@ A Snap browser (Ubuntu's own Firefox and Chromium) has a private `/tmp`, so it c
 mkdir -p ~/vdl-e2e && TMPDIR=$HOME/vdl-e2e E2E_BROWSER=firefox npm run e2e
 ```
 
-This second way has not been tried on a Snap yet.
+Both Snaps pass all cases this way (2026-12-24, in WSL, as an ordinary user).
 
 ## Choosing the browser and the folder
 
@@ -35,7 +35,7 @@ The run prints the browser and folder it used on its first line.
 
 ## What it does
 
-- `fixture.cjs` generates the test media once with ffmpeg into `vdl-e2e-fixture-v12` in the OS temp folder and serves it on `127.0.0.1:8765`. Its pages:
+- `fixture.cjs` generates the test media once with ffmpeg into `vdl-e2e-fixture-v13` in the OS temp folder and serves it on `127.0.0.1:8765`. Its pages:
   - `/index.html`: a 30 s master playlist with 360p and 720p video-only variants plus a separate audio rendition;
   - `/short.html`: a 5 s clip;
   - `/flaky.html`: a playlist that fails twice before it works;
@@ -45,6 +45,7 @@ The run prints the browser and folder it used on its first line.
   - `/dash.html`: a 30 s MPEG-DASH stream (360p, 720p, AAC audio);
   - `/live.html` and `/livedash.html`: live HLS and live DASH streams that advance every 2 s, ended by `/live-end?id=…`;
   - `/mov.html`: two QuickTime files (H.264 with the index at the end, and ProRes);
+  - `/names.html`: a direct file and a stream under a long title that browsers used to refuse as a file name;
   - `/vertical.html`: one fMP4 playlist with no master, portrait, no sound;
   - pages for DASH pieces named like files, UI sounds played through `<audio>`, and a dubbed audio track.
 

@@ -11,7 +11,8 @@
 // Needs: `npm i` (playwright-core), a Playwright Chromium build
 // (npx playwright-core install chromium) or the browser named, and ffmpeg +
 // ffprobe on PATH.
-// Skips (exit 0) with a message when any of those is missing.
+// Skips (exit 0) with a message when any of those is missing; with
+// E2E_REQUIRED=1 that is a failure (exit 1).
 //
 // The launch and helpers live in harness.cjs; the cases live in cases/, one
 // file per area. Each case file exports (env) => ({ '<number>': () => check(...) }).

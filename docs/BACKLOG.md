@@ -5,8 +5,13 @@ already done is in the git log.
 
 ## Planned features
 
-Next: the browser store steps that are still open, then what is left of Linux
-(both below).
+Next: subtitles, then the browser store steps that are still open (below).
+
+### Subtitles
+
+Save a video's subtitle tracks, for free. Video DownloadHelper lists subtitles
+as a paid feature. HLS and DASH manifests name their subtitle tracks; today the
+extension ignores them.
 
 ### Browsers and Linux
 
@@ -31,12 +36,13 @@ install it. The build still writes `dist/opera` and the e2e run still accepts
 **Open: Linux**
 
 Both suites pass on Ubuntu 24.04 (`test/linux/`, see the README's Tests
-section). What they can't show still needs a real Linux desktop:
-- *Check* Snap and Flatpak browsers. Their sandboxes limit where downloads may
-  be saved, so test the download folder setting and the "Saving recording" path
-  there, and load the add-on the way the README's Linux section says.
-- *Check* notifications: that they appear through the desktop's notification
-  service, and that clicking one opens the file.
+section), in the ordinary and the Snap builds of Chromium and Firefox. Downloads,
+notifications and clicking one to show the file also work in the Flatpak builds,
+against a stand-in for the desktop's notification service and file manager. Left:
+- *Check* once on an ordinary Ubuntu desktop, where Snap's folder limits are
+  enforced: a download with a subfolder set, and a live recording, in the Snap
+  Firefox and Chromium.
+- *Check* the popup on Wayland. The limit on its height was measured on X11.
 - Optional: a CI job (GitHub Actions on `ubuntu-latest`) that runs
   `test/linux/setup-ubuntu.sh` and `test/linux/run.sh`, once the repository has
   a remote.
@@ -56,7 +62,7 @@ can drive them; filenames are sanitised; the popup DOM is built without
 innerHTML; the parsers are written for hostile input; blob URLs are revoked on
 every path.
 
-**Refactor, still open (no behaviour change; the e2e suite must stay 26/26).**
+**Refactor, still open (no behaviour change; the e2e suite must stay 27/27).**
 The numbers are the review's:
 - 3: the playlist and manifest parsers still live in `offscreen/`, although the
   service worker imports them. The review suggested a `shared/` folder, which

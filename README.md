@@ -34,7 +34,7 @@ A Chrome, Edge and Firefox MV3 browser extension that detects and downloads vide
 | Firefox 128+ | Supported from the `dist/firefox` build; the end-to-end suite passes on Firefox 162 |
 | Opera, Opera GX | Not tested, and no plan to test it |
 
-Works on Windows and Linux. On 2026-12-24 both suites passed on Ubuntu 24.04: 384 of 384 unit tests, and 26 of 26 end-to-end cases in each of Chromium 160, Firefox 162 and Firefox ESR 153. Those were ordinary (deb) packages and Playwright's Chromium; Snap and Flatpak browsers were not run (see [Linux](#linux)).
+Works on Windows and Linux. On 2026-12-24 both suites passed on Ubuntu 24.04: all unit tests, and all 27 end-to-end cases in each of Chromium 160, Firefox 162, Firefox ESR 153 and the Snap builds of Chromium 159 and Firefox 162. In the Flatpak builds of Chromium and Firefox, a download from the popup, its notification and the click that shows the file were tested (see [Linux](#linux)).
 
 ### Prerequisites
 
@@ -82,7 +82,9 @@ The steps are the same; what differs is which folders the browser can read. That
 - **Flatpak Firefox**: pick the **zip**, not `manifest.json`. The sandbox shows Firefox only the one file you pick, so with `manifest.json` the add-on is listed, but has no icon and does nothing ([Mozilla bug 1852990](https://bugzilla.mozilla.org/show_bug.cgi?id=1852990)). The other way is to keep the folder in `~/Downloads`, which the Flatpak can read.
 - **Flatpak Chrome or Edge**: keep the folder in `~/Downloads` or `~/Documents`, which their sandboxes can read.
 
-The Snap and Flatpak notes come from the packages' published permissions and Mozilla's bug reports, not from a run in those packages. What was run, in Mozilla's deb: the zip works when it is the only file Firefox can see, and `manifest.json` on its own gives the dead add-on.
+What was tested: both Flatpak browsers in their real sandbox with the folder in `~/Downloads`, both Snaps with everything in the home folder, and, in Mozilla's deb, that the zip works when it is the only file Firefox can see while `manifest.json` on its own gives the dead add-on. The Snaps ran on a system that doesn't enforce Snap's folder limits (WSL), so the hidden-folder rule comes from the packages' published permissions.
+
+When a download finishes, the desktop shows a notification; clicking it opens the file manager at the file. In a Flatpak this goes through the desktop's portal, which GNOME and KDE provide.
 
 ---
 
@@ -93,11 +95,11 @@ The Snap and Flatpak notes come from the packages' published permissions and Moz
 3. Each video is a **card**: thumbnail, title, a quality dropdown and a **⤓ Get** button. Cards with no preview from the site (or a preview that won't load) get a frame of the video itself, grabbed while the popup is open. That works for MOV/MP4 files whose index sits at the end (most camera and phone files) and for codecs the browser can't play, such as ProRes (ffmpeg draws those). A file card shows its quality (720p…) once the page's player or the preview frame has read the video's size. A stream that is a single playlist with no list of qualities (short-clip sites serve these) shows its quality and exact size too when its pieces are fMP4: they are read from the stream's small header piece, which also tells whether it has sound. A stream with no sound gets no MP3 rows.
    - The dropdown is grouped into **Video + audio**, **Video only — no sound** and **Audio only**, with sizes (≈ = estimate). It starts on your preferred quality with sound. One row per quality (a stream's duplicate copies of the same quality are folded into the H.264 one); 50/60 fps rows say so. When the page's own scripts name the playlists of other qualities (a player config, say), those qualities are listed too, even before the player loads them; a playlist that is only named in a script never gets a card of its own.
    - **Audio only** starts with **MP3 · 320 / 192 / 128 kbps** for every video with sound — streams and plain files alike — converted in the browser by ffmpeg.wasm. The site's own audio (M4A) follows, when it has one.
-   - **✎** renames the file. **✕** hides the card.
-   - The **▾** menu next to ⤓ Get: Download · Download as… (pick a folder) · Download as MP3 (at the MP3 quality in Settings, 192 kbps by default) · Copy URL · Details.
+   - The **pencil** renames the file. The **cross** hides the card.
+   - The **arrow** menu next to ⤓ Get: Download · Download as… (pick a folder) · Download as MP3 (at the MP3 quality in Settings, 192 kbps by default) · Copy URL · Details.
 4. Progress shows on the card and keeps going if you close the popup. Downloads whose card is gone (page changed, list cleared) show in the **Downloads** strip at the top; only **Cancel** stops a download.
 5. **Live streams** get a red **LIVE** badge and a **● Record** button instead of ⤓ Get. Recording starts at the live edge (with up to the last 30 s the stream still lists), or with **Settings → Record live streams from the oldest part still available** from the start of the stream's rewind (DVR) window, and runs in the background — close the popup, even the stream's tab. The card reads **● Recording 12:34 · 210 MB**; **Stop** saves it. It also saves on its own when the stream ends or stops sending video for 60 s. Every 30 minutes (or 1 GB) the recording so far is saved as `Title (part N).mp4` and its memory is freed, so there is no length limit; a recording that never reaches a part boundary is saved as `Title.mp4`. An audio-only stream (radio) is saved as `.m4a`, and **▾ → Record as MP3** saves any live stream's sound as MP3 parts. Parts never ask where to save. Other downloads keep running while you record; a normal stream download or MP3 conversion only delays a part's save until it finishes.
-6. Footer: **⚙** Settings · **No video?** (tips + Force detection) · **🕘** History · **📁** open the downloads folder · **🗑** clear the list.
+6. Footer: **gear** Settings · **No video?** (tips + Force detection) · **clock** History · **folder** open the downloads folder · **bin** clear the list.
 
 Very large HLS or DASH downloads (over 20 Mbps, about 4K, or estimated over 1.5 GB) ask for confirmation on the card before starting. Tiny clips and ads (under 20 s or 500 KB) are hidden; a "N hidden — show" link brings them back.
 
@@ -105,7 +107,7 @@ Very large HLS or DASH downloads (over 20 Mbps, about 4K, or estimated over 1.5 
 
 ## Settings
 
-Click **⚙** in the popup footer. Every change saves immediately (`chrome.storage.local`).
+Click the **gear** in the popup footer. Every change saves immediately (`chrome.storage.local`).
 
 | Setting | Default | Description |
 |---|---|---|
@@ -156,6 +158,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - `downloads.js`: the queue's entry point.
 - `queue.js`: the download queue.
 - `queue-live.js`: live recordings and their parts.
+- `queue-save.js`: saves a finished recording or stream, and tries once more under a plain name if the browser refuses the real one.
 - `queue-history.js`: download history.
 - `queue-offscreen-hosts.js`: hosts whose files need the offscreen fetch.
 - `queue-resume.js`: resumes jobs after a service worker restart.
@@ -163,7 +166,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - `offscreen-client.js`: the service worker's side of the offscreen page.
 - `offscreen-host.js`: where the offscreen page runs (Chrome and Edge, or Firefox).
 - `background.html`: the Firefox event page.
-- `preview-frames.js`: asks for preview frames and stores them.
+- `preview-frames.js`: asks for preview frames, and for the length and size of files the page couldn't show, and stores them.
 - `badge.js`: the toolbar badge.
 - `referer.js`: sets the site's Referer on the extension's own requests.
 - `settings.js`: the settings object, shared with the popup.
@@ -190,7 +193,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - `live-track.js`: decides which live pieces are new and when a part is full.
 - `http-helpers.js`: small request helpers, shared with `background/`.
 - `blob-reader.js`: reads a response into a Blob without filling memory.
-- `thumbnail.js`: grabs preview frames.
+- `thumbnail.js`: grabs preview frames and reads a file's length and size.
 - `mov-head.js`: makes the start of a MOV/MP4 file playable on its own.
 - `m3u8-parser.js`: HLS playlist parser.
 - `mpd-parser.js`: entry point of the DASH reader.
@@ -209,6 +212,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - `card-details.js`: the details list.
 - `card-progress.js`: progress bar and text.
 - `card-thumb.js`: thumbnail frame.
+- `icons.js`: the popup's icons as SVG drawings, and the signs beside words.
 - `keep-card.js`: when to keep a card instead of rebuilding it.
 - `listbox.js`: quality dropdown.
 - `menu.js`: the ▾ menu.
