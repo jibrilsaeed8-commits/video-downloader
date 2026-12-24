@@ -6,6 +6,7 @@
 
 import { fetchMediaPlaylist, downloadSegments, fetchBytes, DEFAULT_CONCURRENCY } from './hls-downloader.js';
 import { throwIfAborted } from './abort.js';
+import { rangeHeader, contentRangeTotal } from './http-helpers.js';
 import { mpdSegments, splitRanges } from './mpd-parser.js';
 import { outputFor } from './job-output.js';
 import { mp3Args, jobTag } from './job-request.js';
@@ -129,11 +130,10 @@ async function runJob(requestId, videoUrl, audioUrl, concurrency, signal, mode =
 /** Total size of a file from a one-byte Range request's Content-Range, or null. */
 async function remoteSize(url, signal) {
   try {
-    const resp = await fetch(url, { signal, credentials: 'omit', headers: { Range: 'bytes=0-0' } });
+    const resp = await fetch(url, { signal, credentials: 'omit', headers: { Range: rangeHeader(0, 1) } });
     const range = resp.headers.get('content-range'); // "bytes 0-0/12345"
     if (resp.body) resp.body.cancel().catch(() => {});
-    const m = range && /\/(\d+)\s*$/.exec(range);
-    return m ? Number(m[1]) : null;
+    return contentRangeTotal(range);
   } catch (err) {
     if (signal.aborted) throw err;
     return null;

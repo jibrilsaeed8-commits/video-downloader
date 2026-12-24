@@ -7,6 +7,8 @@
  * Content-Range the full size (so the card can show it).
  */
 
+import { contentRangeTotal, rangeHeader } from '../offscreen/http-helpers.js';
+
 /** Content types that are never a downloadable video. */
 const NON_MEDIA_CT = /^(text\/(html|css|javascript|xml)|application\/(json|javascript|xml|xhtml\+xml)|image\/)/i;
 
@@ -25,14 +27,14 @@ export async function checkFile(url, fetchImpl = fetch) {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   try {
     const res = await fetchImpl(url, {
-      headers: { Range: 'bytes=0-0' },
+      headers: { Range: rangeHeader(0, 1) },
       credentials: 'omit', // a page must not get credentialed requests out of the extension
       signal: ctrl ? ctrl.signal : undefined,
     });
     if (!res.ok) return null;
     const contentType = res.headers.get('content-type') || null;
-    const range = /\/(\d+)\s*$/.exec(res.headers.get('content-range') || '');
-    const length = range ? Number(range[1])
+    const total = contentRangeTotal(res.headers.get('content-range'));
+    const length = total !== null ? total
       : res.status === 200 ? Number(res.headers.get('content-length')) || null : null;
     // An audio file (e.g. a UI sound with no file ending) is not a video either.
     const notMedia = isNonMediaType(contentType) || /^\s*audio\//i.test(contentType || '');

@@ -6,6 +6,7 @@
 
 import { parseM3U8 } from './m3u8-parser.js';
 import { fetchBytes } from './hls-downloader.js';
+import { rangeHeader } from './http-helpers.js';
 import { throwIfAborted, failureOf } from './abort.js';
 import { mpdLiveSegments } from './mpd-parser.js';
 import { outputFor } from './job-output.js';
@@ -80,7 +81,7 @@ function startRecording(requestId, src, { limits, mp3, audioOnly, container, fro
     },
     async fetchPiece(seg, stopSignal) {
       const headers = {};
-      if (seg.byteRange) headers['Range'] = 'bytes=' + seg.byteRange.offset + '-' + (seg.byteRange.offset + seg.byteRange.length - 1);
+      if (seg.byteRange) headers['Range'] = rangeHeader(seg.byteRange.offset, seg.byteRange.length);
       // Stop doesn't cut a piece short: only the deadline and cancel do.
       const d = deadlineSignal(signal, PIECE_DEADLINE_MS);
       try {

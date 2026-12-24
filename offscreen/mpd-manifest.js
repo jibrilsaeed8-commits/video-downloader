@@ -4,6 +4,7 @@
  */
 
 import { parseXml, child, kids, hasDescendant } from './xml-lite.js';
+import { hostOf } from './http-helpers.js';
 
 // =============================================================================
 // Values
@@ -40,13 +41,6 @@ function frameRateOf(v) {
 
 function resolve(url, base) {
   try { return new URL(url, base).href; } catch { return null; }
-}
-
-function hostOf(url) {
-  try {
-    const u = new URL(url);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : null;
-  } catch { return null; }
 }
 
 /** The node's own `BaseURL` resolved against the parent's base, else the parent's base. */

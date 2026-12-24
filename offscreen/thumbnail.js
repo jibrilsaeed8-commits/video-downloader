@@ -17,6 +17,7 @@ import { fetchMediaPlaylist, downloadSegments } from './hls-downloader.js';
 import { getFFmpeg, execAbortable, isLive, toBytes } from './ffmpeg-loader.js';
 import { mpdSegments } from './mpd-parser.js';
 import { indexAfterMedia, moovIn, playableHead, movieInfo } from './mov-head.js';
+import { rangeHeader, contentRangeStartsAt, readChunks, joinChunks, readCapped } from './http-helpers.js';
 
 /** Frame width in px; the card shows it at 88px (×2 for sharp screens). */
 const WIDTH = 240;
@@ -37,50 +38,29 @@ function frameTime(duration) {
 
 /** First `max` bytes of a URL (Range request; a server ignoring Range is cut off). */
 async function readPrefix(url, max, signal) {
-  const res = await fetch(url, { signal, credentials: 'include', headers: { Range: 'bytes=0-' + (max - 1) } });
+  const res = await fetch(url, { signal, credentials: 'include', headers: { Range: rangeHeader(0, max) } });
   if (!res.ok) throw new Error('HTTP ' + res.status);
-  return readBody(res, max);
+  return readCapped(res, max);
 }
 
 /** Up to `max` bytes of a URL from `start`; null when the server doesn't send that range. */
 async function readRange(url, start, max, signal) {
-  const res = await fetch(url, { signal, credentials: 'include', headers: { Range: 'bytes=' + start + '-' + (start + max - 1) } });
-  if (res.status !== 206 || !(res.headers.get('content-range') || '').startsWith('bytes ' + start + '-')) {
+  const res = await fetch(url, { signal, credentials: 'include', headers: { Range: rangeHeader(start, max) } });
+  if (res.status !== 206 || !contentRangeStartsAt(res.headers.get('content-range'), start)) {
     res.body?.cancel().catch(() => {});
     return null;
   }
-  return join(await readBody(res, max));
-}
-
-function join(chunks) {
-  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.length; }
-  return out;
+  return joinChunks(await readChunks(res, max));
 }
 
 /** Start of a file, made decodable when its index comes after the media data. */
 async function fileHead(url, signal) {
-  const head = join(await readPrefix(url, FILE_BYTES, signal)).subarray(0, FILE_BYTES);
+  const head = await readPrefix(url, FILE_BYTES, signal);
   const where = indexAfterMedia(head);
   if (!where) return head;
   const tail = await readRange(url, where.after, INDEX_BYTES, signal).catch(() => null);
   const moov = tail && moovIn(tail);
   return moov ? playableHead(head, where.mdatAt, where.mdatHeader, moov) : head;
-}
-
-async function readBody(res, max) {
-  const reader = res.body.getReader();
-  const chunks = [];
-  let n = 0;
-  while (n < max) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    n += value.length;
-  }
-  reader.cancel().catch(() => {});
-  return chunks;
 }
 
 function once(target, ok, bad, signal) {
@@ -174,11 +154,11 @@ async function hlsParts(url, signal) {
 }
 
 /** Bytes to decode for one DASH quality: its first pieces, or the start of its one file. */
-async function dashParts(url, key, signal) {
+export async function dashParts(url, key, signal) {
   const res = await fetch(url, { signal, credentials: 'include' });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const { segments, wholeFile } = mpdSegments(await res.text(), url, key);
-  if (wholeFile) return readPrefix(segments[0].url, FILE_BYTES, signal);
+  if (wholeFile) return [await readPrefix(segments[0].url, FILE_BYTES, signal)];
   const pick = segments.slice(0, THUMB_PIECES);
   const parts = [];
   await downloadSegments({ segments: pick, concurrency: 1, signal, onSegment: (i, data) => { parts[i] = data; } });

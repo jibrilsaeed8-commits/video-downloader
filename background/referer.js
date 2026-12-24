@@ -13,6 +13,8 @@
  * the offscreen fetch, which does.
  */
 
+import { hostOf } from '../offscreen/http-helpers.js';
+
 /** Session rules kept at most; oldest dropped first. */
 export const MAX_RULES = 100;
 
@@ -21,15 +23,6 @@ export function refererOf(pageUrl) {
   try {
     const u = new URL(pageUrl);
     return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin + '/' : null;
-  } catch {
-    return null;
-  }
-}
-
-function hostOf(url) {
-  try {
-    const u = new URL(url);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : null;
   } catch {
     return null;
   }
