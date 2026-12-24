@@ -11,6 +11,7 @@
 }
 
 :root {
+  color-scheme: dark; /* the browser's own scrollbars, boxes and lists */
   --bg: #0f172a;
   --bg-2: #111c33;
   --bg-3: #0b1222;
