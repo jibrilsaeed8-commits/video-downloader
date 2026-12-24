@@ -129,6 +129,20 @@ export function progressFraction(job) {
   return countsPieces(job) ? p.done / p.total : p.bytes / p.total;
 }
 
+/** The popup's full height, the same as in popup.css. Browsers allow no more. */
+const FULL_HEIGHT = 600;
+/** Height of the tab strip and toolbar above the popup: 80px in Chromium, 81px in Firefox. */
+const BROWSER_TOP = 80;
+
+/**
+ * How tall the popup may be on a screen with this much free height. On a short
+ * one (1080p at 200% has 540px) a taller page would put the footer out of sight.
+ */
+export function maxPopupHeight(availHeight) {
+  if (!availHeight) return FULL_HEIGHT;
+  return Math.min(FULL_HEIGHT, Math.max(300, availHeight - BROWSER_TOP));
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** "just now", "5 min ago", "3 h ago", "yesterday", else "7 Dec". */

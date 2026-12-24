@@ -4,6 +4,7 @@
  */
 
 import { h, miniThumb } from './popover.js';
+import { mark } from './icons.js';
 import { humanSize, relativeTime } from './format.js';
 
 export async function mount(container, api) {
@@ -21,8 +22,8 @@ export async function mount(container, api) {
   const rows = history.map((e) => {
     const mini = miniThumb(e.thumbnail);
     const status = e.ok
-      ? [h('span', { class: 'ok', text: '✓ ' }), [humanSize(e.sizeBytes), e.site, relativeTime(e.finishedAt)].filter(Boolean).join(' · ')]
-      : [h('span', { class: 'err', text: '✕ ' }), 'failed: ' + (e.error || 'unknown') + ' · ' + relativeTime(e.finishedAt)];
+      ? [h('span', { class: 'ok' }, mark('check', '✓'), ' '), [humanSize(e.sizeBytes), e.site, relativeTime(e.finishedAt)].filter(Boolean).join(' · ')]
+      : [h('span', { class: 'err' }, mark('close', '✕'), ' '), 'failed: ' + (e.error || 'unknown') + ' · ' + relativeTime(e.finishedAt)];
     const action = e.ok || e.live
       ? (e.downloadId != null ? h('button', {
         class: 'link-btn', text: 'Show',

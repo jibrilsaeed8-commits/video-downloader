@@ -11,6 +11,7 @@
 }
 
 :root {
+  color-scheme: dark; /* the browser's own scrollbars, boxes and lists */
   --bg: #0f172a;
   --bg-2: #111c33;
   --bg-3: #0b1222;
@@ -35,7 +36,7 @@
 
 html, body { width: 380px; }
 body {
-  max-height: 600px;
+  max-height: 600px; /* main.js lowers it on a short screen */
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -68,6 +69,23 @@ button:disabled { cursor: default; opacity: .45; }
 .text-btn:hover, .text-btn.on { border-color: var(--blue); color: #fff; }
 .link-btn { color: var(--blue-text); font-size: 12px; }
 .link-btn:hover { text-decoration: underline; }
+
+/* ---- Icons (see icons.js) ---- */
+.icon {
+  width: 12px; height: 12px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.icon-down, .icon-play, .icon-record { fill: currentColor; }
+.icon-btn .icon { width: 16px; height: 16px; }
+.ctl .sq .icon { width: 14px; height: 14px; }
+.thumb .icon { width: 20px; height: 20px; }
+.x-btn .icon, .split .more .icon { display: block; margin: auto; }
+/* The character is in the text but not shown: the drawing next to it is. */
+.mark { font-size: 0; }
+.mark .icon { vertical-align: -3px; }
+/* Small, so that a live card's row fits with a wide font such as DejaVu Sans. */
+.icon-down, .mark .icon-record { width: 8px; height: 8px; }
+.mark .icon-record { vertical-align: -1px; }
 
 /* ---- Main scroll area ---- */
 main { flex: 1; overflow-y: auto; min-height: 120px; }
@@ -187,11 +205,11 @@ main { flex: 1; overflow-y: auto; min-height: 120px; }
 }
 .pop .grp { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px 2px; }
 .pop .item { padding: 5px 10px; display: flex; justify-content: space-between; gap: 14px; white-space: nowrap; cursor: pointer; }
-.pop .item > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* long names end in … */
+.pop .item > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* long names end in … */
 .pop .item .r { color: var(--muted); flex-shrink: 0; } /* the size always shows */
 .pop .item.active, .pop .item:hover { background: var(--blue); color: #fff; }
 .pop .item.active .r, .pop .item:hover .r { color: #dbeafe; }
-.pop .item[aria-selected="true"]::before { content: '✓'; margin-right: -6px; }
+.pop .item .icon { margin-right: -6px; align-self: center; }
 .pop .item.disabled { color: var(--dim); cursor: default; background: none; }
 .pop hr { border: 0; border-top: 1px solid var(--line-2); margin: 4px 0; }
 
