@@ -19,6 +19,7 @@ import { createHistory } from './queue-history.js';
 import { createOffscreenHosts } from './queue-offscreen-hosts.js';
 import { createLive, LOST_RECORDING } from './queue-live.js';
 import { createResume } from './queue-resume.js';
+import { saveAsDismissed } from './queue-save.js';
 
 const JOB_PREFIX = 'job:';
 /** States in which a browser download (downloadId) is in flight. */
@@ -116,6 +117,7 @@ export function createQueue(deps) {
         await deps.offscreen.start(job);
       }
     } catch (err) {
+      if (saveAsDismissed(job.saveAs, err)) return finish(job, 'cancelled');
       await finish(job, 'failed', (err && err.message) || String(err));
     }
   }
@@ -211,7 +213,7 @@ export function createQueue(deps) {
     if (job.kind === 'direct' && !job.viaOffscreen && SERVER_REFUSED.has(errorCode)) {
       return fetchViaOffscreen(job);
     }
-    // Dismissing the Save As dialog is the user cancelling, not a failure.
+    // Save As dismissed in Chromium; Firefox's way is in queue-save.js.
     if (errorCode === 'USER_CANCELED') return finish(job, 'cancelled');
     return finish(job, 'failed', errorCode || 'Download interrupted');
   }
@@ -315,6 +317,7 @@ export function createQueue(deps) {
       await save(job);
     } catch (err) {
       deps.offscreen.revoke(msg.blobUrl);
+      if (saveAsDismissed(job.saveAs, err)) return finish(job, 'cancelled');
       return finish(job, 'failed', (err && err.message) || String(err));
     }
     await pump(); // the HLS slot is free while saving

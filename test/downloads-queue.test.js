@@ -118,6 +118,45 @@ test('Save As dialog dismissed → cancelled, not failed', async () => {
   assert.equal((await q.getHistory()).length, 0);
 });
 
+test('Firefox: Save As dialog dismissed rejects download() → cancelled, not failed', async () => {
+  const dismissed = { message: 'Download canceled by the user' }; // Firefox's own text
+  for (const start of [
+    async (q) => { await q.enqueue({ ...direct(1), saveAs: true }); },
+    async (q) => {
+      const job = await q.enqueue({ ...hls(1), saveAs: true });
+      await q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/1', sizeBytes: 10 });
+    },
+  ]) {
+    const { q, deps, calls } = setup();
+    let asked = 0;
+    deps.downloads.download = async () => { asked++; throw dismissed; };
+    await start(q);
+    assert.equal(asked, 1, 'the dialog opens once');
+    assert.equal(calls.changes.at(-1).state, 'cancelled');
+    assert.equal((await q.listActive()).length, 0);
+    assert.equal((await q.getHistory()).length, 0);
+  }
+});
+
+test('Firefox: Save As dialog dismissed after a worker restart is cancelled too', async () => {
+  const { deps, calls } = await stuckInSaving({ saveAs: true });
+  deps.downloads.download = async () => { throw new Error('Download canceled by the user'); };
+  const q2 = createQueue(deps);
+  await q2.rehydrate();
+  assert.equal(calls.changes.at(-1).state, 'cancelled');
+  assert.deepEqual(calls.revoke, ['blob:x/9']);
+  assert.equal((await q2.getHistory()).length, 0);
+});
+
+test('any other error from download() is still a failure, with Save As on', async () => {
+  const { q, deps } = setup();
+  deps.downloads.download = async () => { throw new Error('Invalid URL'); };
+  await q.enqueue({ ...direct(1), saveAs: true });
+  const [h] = await q.getHistory();
+  assert.equal(h.ok, false);
+  assert.equal(h.error, 'Invalid URL');
+});
+
 test('history capped at HISTORY_CAP, newest first', async () => {
   assert.equal(HISTORY_CAP, 200);
   const { q, deps } = setup();
@@ -247,9 +286,9 @@ test('a history write that fails (storage full) still notifies and starts the ne
 });
 
 /** A stream job left in 'saving' with no download id: the service worker died mid-save. */
-async function stuckInSaving() {
+async function stuckInSaving(extra = {}) {
   const { q, deps, calls } = setup();
-  const job = await q.enqueue(hls(1));
+  const job = await q.enqueue({ ...hls(1), ...extra });
   deps.downloads.download = () => new Promise(() => {}); // the worker dies before this answers
   q.handleHlsFinished({ requestId: job.id, ok: true, blobUrl: 'blob:x/9', sizeBytes: 10 });
   await sleep(20);

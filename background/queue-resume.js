@@ -5,6 +5,7 @@
 
 import { BUSY, usesOffscreen } from './job-kinds.js';
 import { LOST_RECORDING } from './queue-live.js';
+import { saveAsDismissed } from './queue-save.js';
 
 /** A busy offscreen job missing from the offscreen document this long after its start is lost. */
 export const HLS_LOST_GRACE_MS = 15_000;
@@ -60,7 +61,8 @@ export function createResume(ctx, { partEnded, pollDirect }) {
           await save(job);
         } catch (err) {
           deps.offscreen.revoke(job.blobUrl);
-          await finish(job, 'failed', (err && err.message) || 'Saving failed — try again');
+          if (saveAsDismissed(job.saveAs, err)) await finish(job, 'cancelled');
+          else await finish(job, 'failed', (err && err.message) || 'Saving failed — try again');
         }
       }
     }
