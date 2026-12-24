@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the suites on Linux: the unit tests, the store build, then the end-to-end
-# tests in Chromium and in Firefox. Exits 1 if any of them fails or is skipped.
+# tests in Chromium and in Firefox. Exits 1 if any of them fails, is
+# skipped, or runs no case.
 # Needs test/linux/setup-ubuntu.sh (once), `npm i` and the ffmpeg.wasm files in
 # vendor/ffmpeg/. From the repository root:
 #
@@ -24,6 +25,12 @@ export E2E_REQUIRED=1
 [ -d "$PLAYWRIGHT_BROWSERS_PATH" ] || PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright
 export PLAYWRIGHT_BROWSERS_PATH
 
+NODE_MIN=$(sed -n 's/.*"node": ">=\([0-9.]*\)".*/\1/p' "$SRC/package.json")
+NODE_NOW=$(node --version 2>/dev/null | tr -d v || true)
+if [ -z "$NODE_NOW" ] || ! printf '%s\n%s\n' "$NODE_MIN" "$NODE_NOW" | sort -V -C; then
+  echo "The tests need Node $NODE_MIN or newer, and this is ${NODE_NOW:-a system without Node}: run test/linux/setup-ubuntu.sh first" >&2
+  exit 1
+fi
 if ! ffmpeg -hide_banner -encoders 2>/dev/null | grep ' libx264 ' > /dev/null; then
   echo "ffmpeg is missing or has no libx264 encoder: run test/linux/setup-ubuntu.sh first" >&2
   exit 1
