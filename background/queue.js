@@ -13,6 +13,7 @@
  * in queue-*.js; each gets the shared context `ctx` built in createQueue.
  */
 
+import { joinDownloadPath } from './filename-core.js';
 import { DEFAULT_SETTINGS, MAX_CONCURRENT_MIN, MAX_CONCURRENT_MAX } from './settings.js';
 import { BUSY, usesOffscreen, usesFfmpeg, kindOf } from './job-kinds.js';
 import { createHistory } from './queue-history.js';
@@ -361,7 +362,10 @@ export function createQueue(deps) {
   async function retry(historyId) {
     const entry = (await getHistory()).find((h) => h.id === historyId);
     if (!entry || !entry.request || entry.live) throw new Error('nothing to retry');
-    return enqueue(entry.request);
+    // History can hold a name an older version made that browsers refuse.
+    const { filename } = entry.request;
+    const cut = filename.lastIndexOf('/');
+    return enqueue({ ...entry.request, filename: joinDownloadPath(filename.slice(0, Math.max(cut, 0)), filename.slice(cut + 1)) });
   }
 
   return {

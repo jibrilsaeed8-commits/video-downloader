@@ -218,6 +218,15 @@ test('keepHistory false writes nothing', async () => {
   assert.equal(deps.local.data.history, undefined);
 });
 
+test('retry cleans a name an older version stored, folder and all', async () => {
+  const { q } = setup();
+  const a = await q.enqueue({ ...hls(1), filename: 'Clips/.NET \u{1F468}\u200D\u{1F469} talk.mp4' });
+  await q.handleHlsFinished({ requestId: a.id, ok: false, error: 'boom' });
+  const [entry] = await q.getHistory();
+  const again = await q.retry(entry.id);
+  assert.equal(again.filename, 'Clips/_.NET \u{1F468}\u{1F469} talk.mp4');
+});
+
 test('retry re-enqueues the stored request', async () => {
   const { q, calls } = setup();
   const a = await q.enqueue(hls(1));

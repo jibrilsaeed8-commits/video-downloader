@@ -245,3 +245,15 @@ test('an unprobed or failed hls is not merged into a probed one', () => {
   assert.equal(sources.length, 2);
   assert.ok(sources.some((s) => s.probing));
 });
+
+test('the main video is recognised when the page adds a start time to its address', () => {
+  const clip = cap({ url: 'https://cdn.test/a.mp4', duration: 9 });
+  const r = buildSources([clip], ctx({ mainVideo: { src: 'https://cdn.test/a.mp4#t=0.1 https://cdn.test/a.webm', duration: null } }));
+  assert.equal(r.sources.length, 1, 'the short main clip is not hidden as junk');
+});
+
+test('a title made of thousands of spaces is cleaned at once', () => {
+  const t0 = performance.now();
+  cleanTitle('a' + ' '.repeat(60000) + 'b');
+  assert.ok(performance.now() - t0 < 500, 'took ' + Math.round(performance.now() - t0) + ' ms');
+});

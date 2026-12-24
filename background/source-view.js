@@ -4,10 +4,13 @@
  */
 
 import { sanitizeFilename } from './filename-core.js';
+import { dedupKey } from './capture-store.js';
 
 export const JUNK_MIN_SECONDS = 20;
 const JUNK_MIN_BYTES = 500 * 1024;
 const MAIN_MATCH_SECONDS = 2;
+/** Page titles are cut here before cleaning: the patterns get slow on very long ones. */
+const MAX_TITLE = 1000;
 
 const EXT_BY_CONTAINER = {
   MP4: '.mp4', WEBM: '.webm', MOV: '.mov', MKV: '.mkv', TS: '.ts', M4A: '.m4a', VID: '.mp4',
@@ -16,7 +19,7 @@ const MEDIA_EXT = /\.(mp4|webm|mov|mkv|ts|m4a|m4v|mp3|aac|m3u8|mpd)$/i;
 
 /** Strip notification counters and site suffixes from a page/video title. */
 export function cleanTitle(s) {
-  const t = String(s == null ? '' : s)
+  const t = String(s == null ? '' : s).slice(0, MAX_TITLE)
     .replace(/^\s*\(\d+\)\s*/, '')
     .replace(/\s*\bhttps?:\/\/\S+/gi, '') // links (t.co…) say nothing and eat the name length
     .replace(/\s+(-\s+YouTube|\|\s+Vimeo|on\s+Vimeo|\/\s+(X|Twitter))\s*$/i, '')
@@ -33,13 +36,14 @@ function sizeOf(o) {
 /**
  * True when a card is the page's main video. `mainVideo.src` holds one address,
  * or for a video the browser refused every address it may load, with a space
- * between them (content.js); any of them will do.
+ * between them (content.js); any of them will do. Compared the way captures
+ * are, because a page may add a start time (#t=5) to the address.
  */
 function matchesMain(source, mainVideo) {
   if (!mainVideo) return false;
-  const srcs = mainVideo.src ? mainVideo.src.split(' ') : [];
-  if (source.options.some((o) => srcs.includes(o.url))) return true;
-  if (source.urls && source.urls.some((u) => srcs.includes(u))) return true;
+  const srcs = mainVideo.src ? mainVideo.src.split(' ').map(dedupKey) : [];
+  const isMain = (url) => Boolean(url) && srcs.includes(dedupKey(url));
+  if (srcs.length && (source.options.some((o) => isMain(o.url)) || (source.urls || []).some(isMain))) return true;
   return typeof mainVideo.duration === 'number' && typeof source.duration === 'number' &&
     Math.abs(mainVideo.duration - source.duration) <= MAIN_MATCH_SECONDS;
 }
