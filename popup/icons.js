@@ -22,9 +22,9 @@ export const ICONS = {
   download: 'M12 4v12M6.5 10.5L12 16l5.5-5.5M5 20h14',
   check: 'M5 12.5l4.5 4.5L19 7',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
-  down: 'M6 9h12l-6 7z',
+  down: 'M2 7h20L12 19z',
   play: 'M7 4.5v15L19 12z',
-  record: 'M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z',
+  record: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z',
 };
 
 /** A new SVG element with the named icon. Its size and lines are set in popup.css. */
