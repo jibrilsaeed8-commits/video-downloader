@@ -79,6 +79,47 @@ test('a refused src is known even when no load event ever comes', () => {
   assert.deepEqual(p.refused(), [A]);
 });
 
+test('a video refused only after a slow answer is found, though it was loading when its second was up', () => {
+  for (const o of [{ src: A }, { sources: [A] }]) {
+    const v = video(o);
+    const p = page([v]); // scanned as the script inserts it: no currentSrc yet
+    Object.assign(v, { networkState: LOADING, currentSrc: A });
+    p.wait(2500);
+    assert.deepEqual(p.refused(), []);
+    v.networkState = NO_SOURCE;
+    p.events.error({ target: v.sources[0] || v });
+    p.wait(3000);
+    assert.equal(p.mains().at(-1).src, A);
+    assert.deepEqual(p.refused(), [A]);
+  }
+});
+
+test('a video still loading at the last scan of a quiet page is marked once the browser refuses it', () => {
+  const v = video({ src: A, currentSrc: A, networkState: LOADING });
+  const p = page([v]);
+  p.wait(300);
+  v.networkState = NO_SOURCE;
+  p.events.error({ target: v });
+  p.wait(3000);
+  assert.deepEqual(p.refused(), [A]);
+});
+
+test('a first <source> that fails changes nothing when the next one plays; a broken image asks for no scan', () => {
+  const v = video({ sources: [A, B], networkState: LOADING, currentSrc: A });
+  const p = page([v]);
+  p.wait(1000);
+  v.networkState = NO_SOURCE; // for a moment, between two sources
+  p.events.error({ target: v.sources[0] });
+  p.wait(400);
+  Object.assign(v, { networkState: LOADING, currentSrc: B });
+  p.wait(5000);
+  assert.deepEqual(p.refused(), []);
+  v.networkState = NO_SOURCE;
+  p.events.error({ target: { tagName: 'IMG' } });
+  p.wait(5000);
+  assert.deepEqual(p.refused(), []);
+});
+
 test('a video that plays is reported exactly as before, though it had no source for a moment', () => {
   const v = video({ sources: [A, B] });
   const p = page([v]);

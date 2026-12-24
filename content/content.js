@@ -37,9 +37,11 @@
   }
 
   // ─── Videos the browser refuses (no codec for them, as in some Linux browsers) ───
-  // No event tells, and with <source> children not even currentSrc: the video
-  // just stays without a source. A healthy one is in that state too, for a
-  // moment, while it picks its source; so the state has to last.
+  // Such a video ends up without a source, and with <source> children even
+  // currentSrc may be empty. A healthy one is in that state too, for a moment,
+  // while it picks its source; so the state has to last. The refusal can come
+  // long after the last scan (a slow server, an index at the end of the file):
+  // the error event asks for a new one.
   const NETWORK_NO_SOURCE = 3;
   const REFUSED_MS = 1000;
   const noSource = new WeakMap(); // video → { key, refused }
@@ -51,7 +53,10 @@
     return [...new Set(urls)].filter((u) => isValidUrl(u) && !/\s/.test(u));
   }
 
-  /** The addresses of a video the browser refused, else none (yet: a scan follows once it is certain). */
+  /**
+   * The addresses of a video the browser refused, else none. For a video that
+   * is without a source right now, a scan follows if that lasts.
+   */
   function refusedUrls(el) {
     if (el.networkState !== NETWORK_NO_SOURCE) { noSource.delete(el); return []; }
     const urls = candidateUrls(el);
@@ -62,7 +67,9 @@
     const state = { key, refused: false };
     noSource.set(el, state);
     setTimeout(function () {
-      if (noSource.get(el) !== state || el.networkState !== NETWORK_NO_SOURCE) return;
+      if (noSource.get(el) !== state) return;
+      // Loading after all. Forget the state, so that a later refusal counts afresh.
+      if (el.networkState !== NETWORK_NO_SOURCE) { noSource.delete(el); return; }
       state.refused = true;
       throttledScan();
     }, REFUSED_MS);
@@ -205,6 +212,12 @@
   // Duration becomes known at loadedmetadata (doesn't bubble: use capture).
   document.addEventListener('loadedmetadata', function (e) {
     if (e.target && e.target.tagName === 'VIDEO') scanDom();
+  }, true);
+
+  // A video or <source> that failed (doesn't bubble either): the browser may
+  // have refused it, and no other event or page change need follow.
+  document.addEventListener('error', function (e) {
+    if (e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'SOURCE')) throttledScan();
   }, true);
 
   // ─── Stream playlists named in page scripts (hints) ──────────────────────
