@@ -203,3 +203,35 @@ test('another tab reloading does not lose a waiting picture; a tab whose capture
   jobEnds();
   assert.equal(closed.changes, 0);
 });
+
+test('two tabs with the same file: each gets its picture after the job, whatever the other one shows', async () => {
+  for (const other of [{ thumbnail: thumb }, {}]) {
+    let busy = true;
+    listeners = [];
+    answer = () => (busy ? { ok: true, dataUrl: null, busy: true } : { ok: true, dataUrl: PICTURE });
+    const facts = { url: URL_, duration: 30, width: 1280, height: 720 };
+    const tabs = { 1: [cap(facts)], 2: [cap({ ...facts, ...other })] };
+    const changes = { 1: 0, 2: 0 };
+    const open = (id) => frames.requestFrames(id, buildSources(tabs[id], ctx()).sources);
+    const frames = createPreviewFrames({
+      ensureOffscreen: async () => {},
+      maybeCloseOffscreen: () => {},
+      findCapture: (id, key) => tabs[id].find((c) => dedupKey(c.url) === key),
+      persist: () => {},
+      onChange: (id) => { if (++changes[id] < 20) open(id); },
+    });
+    open(1);
+    await sleep(5);
+    open(2);
+    await sleep(5);
+    busy = false;
+    jobEnds();
+    await sleep(5);
+    assert.equal(tabs[1][0].frame, PICTURE);
+    assert.equal(tabs[2][0].frame, other.thumbnail ? undefined : PICTURE);
+    const after = [sent.length, { ...changes }];
+    jobEnds(); // nothing waits any more
+    await sleep(5);
+    assert.deepEqual([sent.length, changes], after);
+  }
+});

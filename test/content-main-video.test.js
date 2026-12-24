@@ -10,6 +10,10 @@ const code = fs.readFileSync(new URL('../content/content.js', import.meta.url), 
 const [NO_SOURCE, LOADING] = [3, 2];
 const A = 'https://v.test/a.mp4';
 const B = 'https://v.test/b.mp4';
+const PAGE = 'https://site.test/watch';
+
+/** What getAttribute('src') gives: an empty attribute reads as '', while the src property then gives the page's own address. */
+const srcAttribute = (el) => () => (el.src === PAGE ? '' : el.src || null);
 
 /** A <video> as content.js reads it. */
 function video(o = {}) {
@@ -19,7 +23,9 @@ function video(o = {}) {
   };
   v.getBoundingClientRect = () => ({ width: v.width, height: v.height });
   v.querySelectorAll = () => v.sources;
+  v.getAttribute = srcAttribute(v);
   v.sources = v.sources.map((src) => ({ tagName: 'SOURCE', src, closest: () => v }));
+  for (const s of v.sources) s.getAttribute = srcAttribute(s);
   return v;
 }
 
@@ -36,7 +42,7 @@ function page(videos) {
       addEventListener: (type, fn) => { p.events[type] = fn; },
     },
     window: { addEventListener() {} },
-    location: { href: 'https://site.test/watch' },
+    location: { href: PAGE },
     MutationObserver: class { constructor(fn) { p.mutated = fn; } observe() {} },
     vdlScanScripts: () => [],
     setTimeout: run, clearTimeout: (t) => { p.timers = p.timers.filter((x) => x !== t); },
@@ -129,6 +135,29 @@ test('a video that plays is reported exactly as before, though it had no source 
   p.wait(5000);
   assert.deepEqual(p.mains().map((m) => [m.src, m.duration]), [[null, null], [A, 12]]);
   assert.deepEqual(p.refused(), []);
+});
+
+test('a clip that played and was then stopped with an empty src stays the main video, and is not refused', () => {
+  for (const o of [{ src: A }, { sources: [A] }]) {
+    for (const empty of [(v) => { v.src = PAGE; }, (v) => { for (const s of [v, ...v.sources]) if (s.src) s.src = PAGE; }]) {
+      const v = video({ ...o, networkState: LOADING, currentSrc: A, duration: 9 });
+      const p = page([v]);
+      p.wait(2000);
+      empty(v);
+      Object.assign(v, { networkState: NO_SOURCE, duration: NaN });
+      p.mutated();
+      p.wait(3000);
+      assert.deepEqual(p.mains().map((m) => m.src), [A, A]);
+      assert.deepEqual(p.refused(), []);
+    }
+  }
+});
+
+test('an empty <source> beside a refused one is not an address', () => {
+  const p = page([video({ sources: [PAGE, A] })]);
+  p.wait(3000);
+  assert.equal(p.mains().at(-1).src, A);
+  assert.deepEqual(p.refused(), [A]);
 });
 
 test('an address left over from an earlier video is not a candidate; a stream player\'s blob gives none', () => {
