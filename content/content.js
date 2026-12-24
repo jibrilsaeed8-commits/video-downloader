@@ -3,7 +3,7 @@
 
   // ─── Dedup set ────────────────────────────────────────────────────────────
   const SEEN_CAP = 2000;
-  const seen = new Map(); // url → whether the sent capture had a duration
+  const seen = new Map(); // url → what the sent capture had: { duration, refused }
 
   // ─── URL filter ──────────────────────────────────────────────────────────
   function isValidUrl(url) {
@@ -36,15 +36,49 @@
     return { width: el.videoWidth, height: el.videoHeight };
   }
 
+  // ─── Videos the browser refuses (no codec for them, as in some Linux browsers) ───
+  // No event tells, and with <source> children not even currentSrc: the video
+  // just stays without a source. A healthy one is in that state too, for a
+  // moment, while it picks its source; so the state has to last.
+  const NETWORK_NO_SOURCE = 3;
+  const REFUSED_MS = 1000;
+  const noSource = new WeakMap(); // video → { key, refused }
+
+  /** The addresses `el` may load. currentSrc can be left over from an earlier video. */
+  function candidateUrls(el) {
+    let urls = el.src ? [el.src] : Array.from(el.querySelectorAll('source'), (s) => s.src).filter(Boolean);
+    if (!urls.length) urls = [el.currentSrc];
+    return [...new Set(urls)].filter((u) => isValidUrl(u) && !/\s/.test(u));
+  }
+
+  /** The addresses of a video the browser refused, else none (yet: a scan follows once it is certain). */
+  function refusedUrls(el) {
+    if (el.networkState !== NETWORK_NO_SOURCE) { noSource.delete(el); return []; }
+    const urls = candidateUrls(el);
+    if (!urls.length) return [];
+    const key = urls.join(' ');
+    const known = noSource.get(el);
+    if (known && known.key === key) return known.refused ? urls : [];
+    const state = { key, refused: false };
+    noSource.set(el, state);
+    setTimeout(function () {
+      if (noSource.get(el) !== state || el.networkState !== NETWORK_NO_SOURCE) return;
+      state.refused = true;
+      throttledScan();
+    }, REFUSED_MS);
+    return [];
+  }
+
   // ─── Send a URL to the service worker ────────────────────────────────────
-  // Re-sent once when its duration becomes known; the SW merges the fields.
-  function sendUrl(url, el) {
+  // Re-sent once when its duration becomes known, and once when the browser
+  // turns out to refuse it; the SW merges the fields.
+  function sendUrl(url, el, refused = false) {
     if (!isValidUrl(url)) return;
     const duration = durationOf(el);
     const prev = seen.get(url);
-    if (prev !== undefined && (prev || duration == null)) return;
+    if (prev && (prev.duration || duration == null) && (prev.refused || !refused)) return;
     if (seen.size >= SEEN_CAP) seen.clear();
-    seen.set(url, duration != null);
+    seen.set(url, { duration: duration != null || Boolean(prev && prev.duration), refused: refused || Boolean(prev && prev.refused) });
     try {
       chrome.runtime.sendMessage({
         type: 'addCapture',
@@ -60,6 +94,7 @@
           thumbnail: pageThumb(el),
           duration,
           ...sizeOf(el, url),
+          ...(refused ? { unplayable: true } : {}),
         },
       }).catch(() => {});
     } catch (_) {
@@ -78,7 +113,10 @@
       if (area > bestArea) { best = v; bestArea = area; }
     });
     if (!best) return;
-    const src = isValidUrl(best.currentSrc) ? best.currentSrc : null;
+    // Refused: any of its addresses may be the video, so all are named, with a
+    // space between them (an address has none).
+    const refused = refusedUrls(best);
+    const src = refused.length ? refused.join(' ') : isValidUrl(best.currentSrc) ? best.currentSrc : null;
     const mainVideo = { src, duration: durationOf(best), area: Math.round(bestArea) };
     const key = JSON.stringify(mainVideo);
     if (key === lastMain) return;
@@ -97,6 +135,7 @@
         if (el.currentSrc) sendUrl(el.currentSrc, el);
         // Also check the src attribute/property directly
         if (el.src) sendUrl(el.src, el);
+        for (const url of refusedUrls(el)) sendUrl(url, el, true);
       } else if (el.tagName === 'SOURCE') {
         // el.src getter returns absolute URL (resolved against <base> if any)
         if (el.src) sendUrl(el.src, el.closest('video'));
