@@ -22,8 +22,8 @@ export async function probeDash(url, fetchImpl = fetch, timeoutMs = PROBE_TIMEOU
     if (!resp.ok) return { ok: false };
     const text = await resp.text();
     if (text.length > MAX_MPD_CHARS || !/<([\w.-]+:)?MPD[\s>]/.test(text)) return { ok: false };
-    const { live, encrypted, duration, video, audio, hosts } = parseMpd(text, url);
-    return { ok: true, kind: 'dash', duration, live, encrypted, video, audio, hosts, pieces: dashPieces(text, url) };
+    const { live, encrypted, duration, video, audio, subtitles, hosts } = parseMpd(text, url);
+    return { ok: true, kind: 'dash', duration, live, encrypted, video, audio, subtitles, hosts, pieces: dashPieces(text, url) };
   } catch {
     return { ok: false };
   }

@@ -19,12 +19,12 @@
 
 const harness = require('./harness.cjs');
 
-const caseFiles = ['download', 'detection', 'media', 'hiding', 'dash', 'live', 'names'];
+const caseFiles = ['download', 'detection', 'media', 'hiding', 'dash', 'live', 'names', 'subtitles'];
 // The order the cases run in. Cases share the master tab and the recording
 // state, so it matters; E2E_ONLY filters on these numbers.
 const ORDER = [
   '1', '2', '3', '3b', '4', '5', '6', '7', '8', '9', '10', '25', '26', '11', '12', '14', '16', '17', '18', '13',
-  '19', '20', '21', '23', '24', '22', '27',
+  '19', '20', '21', '23', '24', '22', '27', '28',
 ];
 
 (async () => {

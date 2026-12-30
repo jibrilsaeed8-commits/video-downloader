@@ -40,7 +40,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v13');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v14');
 /**
  * A leading dot, a family emoji held together by invisible joiners, Persian
  * with its half-space, and far more than 255 bytes of Japanese.
@@ -157,6 +157,15 @@ setTimeout(() => { document.title = 'E2E Sounds loaded'; }, 500);</script>`);
   fs.writeFileSync(path.join(DIR, 'dub.html'), page('E2E Dub', 'dub.m3u8'));
   fs.writeFileSync(path.join(DIR, 'live.html'), `<!doctype html><title>E2E Live</title><p>E2E Live</p>
 <script>window.liveId=Math.random().toString(36).slice(2);fetch('livem.m3u8?id='+liveId).then(r=>r.text()).finally(()=>{document.title='E2E Live loaded'});</script>`);
+  // subs.html: a master with a subtitle track in two pieces; one cue spans both.
+  const cue = (from, to, text) => `00:00:0${from}.000 --> 00:00:0${to}.000\n${text}\n`;
+  fs.writeFileSync(path.join(DIR, 'subs.m3u8'), fs.readFileSync(path.join(DIR, 'master.m3u8'), 'utf8')
+    .replace('#EXTM3U\n', '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="en",URI="sub-en.m3u8"\n'));
+  fs.writeFileSync(path.join(DIR, 'sub-en.m3u8'), '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsub-1.vtt\n#EXTINF:4,\nsub-2.vtt\n#EXT-X-ENDLIST\n');
+  fs.writeFileSync(path.join(DIR, 'sub-1.vtt'), ['WEBVTT\n', cue(1, 2, 'First line'), cue(3, 5, 'Across')].join('\n'));
+  fs.writeFileSync(path.join(DIR, 'sub-2.vtt'), ['WEBVTT\n', cue(3, 5, 'Across'), cue(6, 7, 'Last line é')].join('\n'));
+  fs.writeFileSync(path.join(DIR, 'subs.html'), `<!doctype html><title>E2E Subs</title><p>E2E Subs</p>
+<script>fetch('subs.m3u8').then(r=>r.text()).finally(()=>{document.title='E2E Subs loaded'});</script>`);
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 

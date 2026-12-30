@@ -28,6 +28,9 @@ export function mergeSameVideoHls(groups) {
     for (const u of s.urls) if (!into.urls.includes(u)) into.urls.push(u);
     if (!into.thumbnail && s.thumbnail) into.thumbnail = s.thumbnail;
     into.foundAt = Math.min(into.foundAt, s.foundAt);
+    for (const t of s.subtitles || []) {
+      if (!into.subtitles?.some((x) => x.url === t.url)) (into.subtitles ||= []).push(t);
+    }
   };
   const primaries = [];
   for (const [key, s] of groups) {

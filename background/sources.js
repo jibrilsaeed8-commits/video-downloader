@@ -56,6 +56,16 @@ function collectVariantUrls(captures, hlsInfo) {
   return { variantUrls, hintVariantUrls };
 }
 
+/** The manifest's subtitle tracks this extension can save: playlists and whole files. */
+function addSubtitles(s, info) {
+  for (const t of info.subtitles || []) {
+    const format = info.kind !== 'dash' ? 'hls'
+      : /ttml/i.test(t.mimeType || '') ? 'ttml' : /vtt/i.test(t.mimeType || '') ? 'vtt' : null;
+    if (!t.url || !format || s.subtitles?.some((x) => x.url === t.url)) continue;
+    (s.subtitles ||= []).push({ id: hash('sub:' + t.url), url: t.url, lang: t.lang, name: t.name, forced: !!t.forced, format });
+  }
+}
+
 /** The card `key` names (made on first sight), with capture `c`'s details folded in. */
 function cardFor(groups, ctx, key, kind, c) {
   if (!groups.has(key)) {
@@ -71,6 +81,7 @@ function cardFor(groups, ctx, key, kind, c) {
   }
   const s = groups.get(key);
   if (c.hint !== true) s._hint = false; // a hint group: every capture is a hint
+  s.pageUrl ||= c.pageUrl || null;
   s.foundAt = Math.min(s.foundAt, c.foundAt || s.foundAt);
   s._lastAt = Math.max(s._lastAt || 0, c.foundAt || 0);
   if (!s.thumbnail && c.thumbnail) s.thumbnail = c.thumbnail;
@@ -92,6 +103,7 @@ function addExtractorCapture(groups, ctx, hlsInfo, c) {
     if (!info || !info.ok) return;
     if (info.encrypted) return;
     if (info.live) s.live = true;
+    else addSubtitles(s, info);
     s.options.push(...hlsOptions(info).map((o) => ({ ...o, id: hash('o:fmt-hls:' + (o.hlsVariantUrl || '')) })));
     return;
   }
@@ -111,6 +123,7 @@ function addHlsCapture(groups, ctx, hlsInfo, { variantUrls, hintVariantUrls }, c
   if (typeof info.duration === 'number') s.duration = info.duration;
   if (info.encrypted) { s.locked = lockOf('encrypted-hls'); return; }
   if (info.live) s.live = true;
+  else addSubtitles(s, info);
   if (info.kind === 'master') { s.options = hlsOptions(info); s._master = true; }
   else {
     // One quality. An fMP4 init gave the probe its size and tracks: no
@@ -132,6 +145,7 @@ function addDashCapture(groups, ctx, hlsInfo, c) {
   if (typeof info.duration === 'number') s.duration = info.duration;
   if (info.encrypted) { s.locked = lockOf('drm'); return; }
   if (info.live) s.live = true;
+  else addSubtitles(s, info);
   s.options = dashOptions(c.url, info, ctx.language);
   if (!s.options.length) s.probeFailed = true; // no quality this extension can save
 }

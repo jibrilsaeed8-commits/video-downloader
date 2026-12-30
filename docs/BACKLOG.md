@@ -5,13 +5,16 @@ already done is in the git log.
 
 ## Planned features
 
-Next: subtitles, then the browser store steps that are still open (below).
+Next: the browser store steps that are still open (below).
 
-### Subtitles
+### Subtitles: what is left
 
-Save a video's subtitle tracks, for free. Video DownloadHelper lists subtitles
-as a paid feature. HLS and DASH manifests name their subtitle tracks; today the
-extension ignores them.
+HLS WebVTT and single-file DASH subtitles can be saved. Not yet:
+- DASH subtitles delivered in pieces, and subtitles packed in MP4 (`wvtt`,
+  `stpp`) in HLS or DASH;
+- subtitle tracks of live streams, and of sites that have no manifest
+  (YouTube captions, `<track>` elements);
+- putting the subtitles inside the downloaded video.
 
 ### Browsers and Linux
 

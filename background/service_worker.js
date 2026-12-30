@@ -39,6 +39,7 @@ import { createDownloadController, jobHosts } from './download-controller.js';
 import { createPopupHandlers } from './popup-api.js';
 import { createMessageRouter } from './messages.js';
 import { createYtdlp } from './ytdlp.js';
+import { createSubtitles } from './subtitles.js';
 
 // =============================================================================
 // Parts, in dependency order. The queue is built last of the core parts but
@@ -113,6 +114,18 @@ const popupHandlers = createPopupHandlers({
   clearTab,
   onChange: tabChanged,
   settingsCache,
+  subtitles: createSubtitles({
+    getTabState: tabState.getTabState, getSettings, referers,
+    download: (o) => chrome.downloads.download(o),
+    // Firefox refuses data: downloads but has blob URLs here; a Chrome service worker has no blob URLs.
+    toUrl: (text, format) => {
+      const type = format === 'ttml' ? 'application/ttml+xml' : 'text/vtt';
+      if (!URL.createObjectURL) return `data:${type};charset=utf-8,${encodeURIComponent(text)}`;
+      const url = URL.createObjectURL(new Blob([text], { type }));
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      return url;
+    },
+  }),
   ytdlp: createYtdlp({ chrome, getTabState: tabState.getTabState, getSettings: settingsCache.getSettings }),
 });
 

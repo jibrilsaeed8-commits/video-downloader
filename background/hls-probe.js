@@ -79,6 +79,7 @@ export async function probeHls(url, fetchImpl = fetch, timeoutMs = PROBE_TIMEOUT
       kind: 'master',
       variants: parsed.variants,
       audioOnly: parsed.audioOnly || [],
+      subtitles: parsed.subtitles || [],
       duration: null,
       encrypted: false,
       live: false,

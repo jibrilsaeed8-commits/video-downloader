@@ -181,6 +181,22 @@ const actions = {
   async ytCancel(videoId) {
     try { await send('ytCancel', { videoId }); await refreshYt(); } catch (err) { toast(err.message, true); }
   },
+  pickSubtitle(sourceId, subtitleId) {
+    Object.assign(viewOf(sourceId), { subtitleId, sub: null });
+    render();
+  },
+  async saveSubtitle(sourceId, subtitleId) {
+    const v = viewOf(sourceId);
+    v.sub = 'saving';
+    render();
+    try {
+      await send('saveSubtitle', { tabId: state.tabId, sourceId, subtitleId });
+      v.sub = 'saved';
+    } catch (err) {
+      v.sub = err.message;
+    }
+    render();
+  },
   toggleDetails(sourceId) { const v = viewOf(sourceId); v.detailsOpen = !v.detailsOpen; render(); },
   toggleWhy(sourceId) { const v = viewOf(sourceId); v.whyOpen = !v.whyOpen; render(); },
   confirm(sourceId, on) { viewOf(sourceId).confirming = on; render(); },

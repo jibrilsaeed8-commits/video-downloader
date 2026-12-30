@@ -5,6 +5,7 @@
  */
 
 import { ytRow } from './card-yt.js';
+import { subtitleRow } from './card-subtitles.js';
 import { h } from './popover.js';
 import { icon, mark } from './icons.js';
 import { optionLabel, sizeLabel, humanSize } from './format.js';
@@ -103,6 +104,7 @@ export function renderCard(source, view, ctx) {
   else if (!source.options.length) addChecking(body, source);
   else body.appendChild(controlsRow(source, option, view, a));
 
+  if (source.subtitles && !source.locked) body.appendChild(subtitleRow(h, source, view, a));
   if (source.ytId) body.appendChild(ytRow(h, source, view.yt, a));
 
   if (view.detailsOpen && !source.locked) body.appendChild(detailsEl(source, option, a));
