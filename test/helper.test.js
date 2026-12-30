@@ -84,3 +84,21 @@ test('host: a failure carries yt-dlp\'s last error line', async () => {
   const out = await runHost(fake, { type: 'download', videoId: ID });
   assert.deepEqual(out, [{ type: 'error', reason: 'signin', message: "[youtube] x: Sign in to confirm you're not a bot." }]);
 });
+
+test('subtitles: only the track is asked for, never the video', async () => {
+  const { subtitleArgs } = await import('../helper/vdl-helper.mjs');
+  const args = subtitleArgs({ videoId: ID, lang: 'en', auto: true }, { outDir: '/o' });
+  assert.ok(args.includes('--skip-download') && args.includes('--write-auto-subs'));
+  assert.equal(args[args.indexOf('--sub-langs') + 1], 'en');
+  assert.equal(args.at(-1), 'https://www.youtube.com/watch?v=' + ID);
+  assert.ok(subtitleArgs({ videoId: ID, lang: 'fr' }, { outDir: '/o' }).includes('--write-subs'));
+  assert.throws(() => subtitleArgs({ videoId: ID, lang: 'all,-x' }, { outDir: '/o' }), /language/);
+});
+
+test('host: a saved subtitle file is reported; none written is an error', async () => {
+  const wrote = `console.log('[info] Writing video subtitles to: /d/v.en.vtt');`;
+  assert.deepEqual(await runHost(wrote, { type: 'subtitles', videoId: ID, lang: 'en' }), [{ type: 'done', file: '/d/v.en.vtt' }]);
+  const none = `console.log('[info] There are no subtitles for the requested languages');`;
+  assert.deepEqual(await runHost(none, { type: 'subtitles', videoId: ID, lang: 'en' }),
+    [{ type: 'error', reason: 'other', message: 'YouTube gave no subtitles for that language.' }]);
+});

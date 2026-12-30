@@ -11,13 +11,14 @@ export function createYtdlp({ chrome, getTabState, getSettings }) {
   const jobs = new Map();
   const ports = new Map();
 
-  function open(videoId, request) {
+  /** `id` is the video id, or `<video id>:sub` for its subtitle job. */
+  function open(id, request, extra) {
     const port = chrome.runtime.connectNative(HOST);
-    ports.set(videoId, port);
+    ports.set(id, port);
     const settle = (job) => {
-      if (ports.get(videoId) !== port) return;
-      jobs.set(videoId, job);
-      if (job.state !== 'running') ports.delete(videoId);
+      if (ports.get(id) !== port) return;
+      jobs.set(id, { ...job, ...extra });
+      if (job.state !== 'running') ports.delete(id);
     };
     port.onMessage.addListener((m) => {
       if (m.type === 'progress') settle({ state: 'running', percent: m.percent });
@@ -35,17 +36,24 @@ export function createYtdlp({ chrome, getTabState, getSettings }) {
   }
 
   return {
-    /** `signIn` hands this browser's youtube.com cookies to yt-dlp, for this download only. */
-    async start({ tabId, sourceId, signIn }) {
+    /** With `subtitleId`, only that caption track is fetched. `signIn` hands this browser's youtube.com cookies to yt-dlp, for this download only. */
+    async start({ tabId, sourceId, subtitleId, signIn }) {
       const { sources } = await getTabState(tabId);
-      const videoId = sources.find((s) => s.id === sourceId)?.ytId;
+      const source = sources.find((s) => s.id === sourceId);
+      const videoId = source?.ytId;
       if (!videoId) throw new Error('This card is not a YouTube video.');
-      const { quality } = await getSettings();
-      const request = { type: 'download', videoId, quality };
+      let request = { type: 'download', videoId };
+      if (subtitleId) {
+        const track = source.subtitles?.find((t) => t.id === subtitleId);
+        if (!track) throw new Error('That subtitle track is no longer listed.');
+        request = { type: 'subtitles', videoId, lang: track.lang, auto: track.auto };
+      } else request.quality = (await getSettings()).quality;
       if (signIn === true) request.cookies = await chrome.cookies.getAll({ domain: 'youtube.com' });
-      if (ports.has(videoId)) return {};
-      jobs.set(videoId, { state: 'running', percent: 0 });
-      open(videoId, request);
+      const id = subtitleId ? videoId + ':sub' : videoId;
+      if (ports.has(id)) return {};
+      const extra = subtitleId ? { subtitleId } : {};
+      jobs.set(id, { state: 'running', percent: 0, ...extra });
+      open(id, request, extra);
       return {};
     },
     cancel({ videoId }) {

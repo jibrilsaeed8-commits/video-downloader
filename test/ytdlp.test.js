@@ -71,3 +71,18 @@ test('cancel closes the pipe and forgets the job', async () => {
   assert.equal(ports[0].closed, true);
   assert.deepEqual(ytdlp.status(), {});
 });
+
+test('a subtitle request is its own job and says which track', async () => {
+  const sent = [];
+  const chrome = {
+    runtime: { connectNative: () => ({ postMessage: (m) => sent.push(m), disconnect() {},
+      onMessage: { addListener() {} }, onDisconnect: { addListener() {} } }) },
+  };
+  const getTabState = async () => ({ sources: [{ id: 's1', ytId: 'abcdefghijk', subtitles: [{ id: 't', lang: 'en', auto: true, format: 'yt' }] }] });
+  const ytdlp = createYtdlp({ chrome, getTabState, getSettings: async () => ({ quality: '720' }) });
+  await ytdlp.start({ tabId: 1, sourceId: 's1' });
+  await ytdlp.start({ tabId: 1, sourceId: 's1', subtitleId: 't' });
+  assert.deepEqual(sent[1], { type: 'subtitles', videoId: 'abcdefghijk', lang: 'en', auto: true });
+  assert.deepEqual(Object.keys(ytdlp.status()), ['abcdefghijk', 'abcdefghijk:sub']);
+  assert.equal(ytdlp.status()['abcdefghijk:sub'].subtitleId, 't');
+});

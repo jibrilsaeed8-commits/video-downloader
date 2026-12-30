@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 // content/youtube.js is a classic content script: feed it a player response
 // through the MAIN-world bridge message and collect what it reports.
-function capture(streamingData) {
+function capture(streamingData, captions) {
   const sent = [];
   let onMessage;
   const box = {
@@ -22,7 +22,7 @@ function capture(streamingData) {
   for (const file of ['extractor-util.js', 'youtube.js']) {
     vm.runInContext(fs.readFileSync(new URL(`../content/${file}`, import.meta.url), 'utf8'), box);
   }
-  const playerResponse = { videoDetails: { videoId: 'abcdefghijk', title: 'Clip' }, streamingData };
+  const playerResponse = { videoDetails: { videoId: 'abcdefghijk', title: 'Clip' }, streamingData, captions: captions && { playerCaptionsTracklistRenderer: captions } };
   onMessage({ source: vm.runInContext('window', box), data: { source: 'vdl-yt', playerResponse } });
   return sent;
 }
@@ -43,4 +43,21 @@ test('a DRM format with no address is still left out', () => {
 test('a format with a clear address stays downloadable', () => {
   const sent = capture({ serverAbrStreamingUrl: 'https://rr.test/videoplayback', formats: [{ ...video, url: 'https://rr.test/720.mp4' }] });
   assert.deepEqual(sent.map((e) => [e.kind, e.url]), [['progressive', 'https://rr.test/720.mp4']]);
+});
+
+test('the page\'s caption tracks reach the card', async () => {
+  const { buildSources } = await import('../background/sources.js');
+  const { captureFromMessage } = await import('../background/capture-intake.js');
+  const { ctx } = await import('./helpers/sources-fixture.js');
+  const sent = capture({ serverAbrStreamingUrl: 'https://rr.test/v', adaptiveFormats: [video] }, {
+    captionTracks: [
+      { languageCode: 'en', kind: 'asr', name: { simpleText: 'English (auto-generated)' } },
+      { languageCode: 'fr', name: { runs: [{ text: 'French' }] } },
+      { languageCode: '../x', name: { simpleText: 'bad' } },
+    ],
+  });
+  const entry = captureFromMessage(JSON.parse(JSON.stringify(sent[0])));
+  const [s] = buildSources([{ ...entry, foundAt: 1 }], ctx()).sources;
+  assert.deepEqual(s.subtitles.map((t) => [t.lang, t.name, t.auto, t.format]),
+    [['en', 'English (auto-generated)', true, 'yt'], ['fr', 'French', false, 'yt']]);
 });

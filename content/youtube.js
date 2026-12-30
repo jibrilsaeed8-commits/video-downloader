@@ -91,6 +91,18 @@
       thumbnail: pickThumb(videoDetails.thumbnail && videoDetails.thumbnail.thumbnails),
       duration: videoDetails.lengthSeconds ? +videoDetails.lengthSeconds : null,
     };
+    var tracks = pr.captions && pr.captions.playerCaptionsTracklistRenderer &&
+      pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+    if (Array.isArray(tracks) && tracks.length) {
+      meta.captions = tracks.map(function (t) {
+        var n = t.name || {};
+        return {
+          lang: t.languageCode,
+          name: n.simpleText || (n.runs && n.runs[0] && n.runs[0].text) || t.languageCode,
+          auto: t.kind === 'asr',
+        };
+      });
+    }
     function withMeta(o) {
       for (var k in meta) if (meta[k] != null) o[k] = meta[k];
       return o;

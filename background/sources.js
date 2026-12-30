@@ -80,6 +80,16 @@ function addSubtitles(s, info, manifestUrl) {
   }
 }
 
+/** YouTube's caption tracks, fetched by the yt-dlp helper. */
+function addCaptions(s, captions) {
+  if (s.subtitles || !Array.isArray(captions)) return;
+  const list = captions.slice(0, 100).filter((t) => t && /^[A-Za-z0-9-]{2,20}$/.test(t.lang || '')).map((t) => ({
+    id: hash('yt:' + t.lang + (t.auto ? ':auto' : '')), lang: t.lang,
+    name: String(t.name || t.lang).slice(0, 100), auto: t.auto === true, forced: false, format: 'yt',
+  }));
+  if (list.length) s.subtitles = list;
+}
+
 /** The card `key` names (made on first sight), with capture `c`'s details folded in. */
 function cardFor(groups, ctx, key, kind, c) {
   if (!groups.has(key)) {
@@ -111,6 +121,7 @@ function addExtractorCapture(groups, ctx, hlsInfo, c) {
   const key = 'fmt:' + (c.source || hostOf(c.pageUrl)) + ':' + (c.videoId || c.pageUrl || '');
   const s = cardFor(groups, ctx, key, 'fmt', c);
   if (c.source === 'youtube' && /^[\w-]{11}$/.test(c.videoId || '')) s.ytId = c.videoId;
+  if (s.ytId) addCaptions(s, c.captions);
   if (c.ciphered || c.kind === 'ciphered') { s._ciphered++; return; }
   if (c.kind === 'hls') {
     const info = hlsInfo[c.url];

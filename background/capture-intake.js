@@ -23,7 +23,7 @@ import { FIFO_CAP } from './tab-state.js';
 
 /** Optional capture fields content scripts may send (card metadata). */
 const CARD_FIELDS = ['videoId', 'title', 'thumbnail', 'duration', 'width', 'height',
-  'bitrateKbps', 'container', 'group', 'ciphered', 'hint', 'unplayable'];
+  'bitrateKbps', 'container', 'group', 'ciphered', 'hint', 'unplayable', 'captions'];
 
 /** A capture entry from the `entry` a content script sent with addCapture. */
 export function captureFromMessage(partial) {

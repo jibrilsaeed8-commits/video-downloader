@@ -19,7 +19,7 @@ A Chrome, Edge and Firefox MV3 browser extension that detects and downloads vide
 | YouTube — uncipered streams | Yes (extractor) | Yes | Many short/embed videos |
 | YouTube — ciphered or player-only (SABR) streams, which is most videos | Detected | Disabled | Locked card (amber badge when everything is locked); use yt-dlp |
 | YouTube 720p+ with sound | — | Not yet | Or one click with the optional yt-dlp helper (below) |
-| Subtitles (HLS, DASH) | Yes | Yes: **Save subtitles** on the card, as a .vtt or .ttml file | HLS and DASH: WebVTT or TTML, in one file or in pieces, also packed in MP4. Not yet: live streams |
+| Subtitles (HLS, DASH) | Yes | Yes: **Save subtitles** on the card, as a .vtt or .ttml file | HLS and DASH: WebVTT or TTML, in one file or in pieces, also packed in MP4. YouTube captions come through the yt-dlp helper (below). Not yet: live streams |
 | DRM (Widevine/PlayReady) | No | No | Cannot be downloaded by any extension |
 
 ---

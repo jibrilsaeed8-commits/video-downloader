@@ -1,5 +1,7 @@
 /** card-subtitles.js — the subtitle line of a card: pick a track, save it. */
 
+import { ytRow } from './card-yt.js';
+
 export function subtitleRow(h, source, view, a) {
   const list = h('select', {
     class: 'sub-list', 'aria-label': 'Subtitle track',
@@ -12,9 +14,12 @@ export function subtitleRow(h, source, view, a) {
   const chosen = view.subtitleId || source.subtitles[0].id;
   list.value = chosen;
 
-  const busy = view.sub === 'saving';
+  const helper = source.subtitles[0].format === 'yt';
+  const busy = helper ? view.ytSub?.state === 'running' : view.sub === 'saving';
   const line = h('div', { class: 'state-line sub-line' }, list,
-    h('button', { class: 'link-btn', text: busy ? 'Saving…' : 'Save subtitles', onclick: () => { if (!busy) a.saveSubtitle(source.id, chosen); } }));
+    h('button', { class: 'link-btn', text: busy ? 'Saving…' : 'Save subtitles', onclick: () => { if (!busy) (helper ? a.ytStart(source.id, false, chosen) : a.saveSubtitle(source.id, chosen)); } }));
   if (view.sub && !busy) line.appendChild(h('span', { text: view.sub === 'saved' ? 'Saved.' : view.sub }));
+  // What became of a yt-dlp job: progress, setup, sign-in or the result.
+  if (helper && view.ytSub && !busy) return h('div', {}, line, ytRow(h, source, view.ytSub, a, view.ytSub.subtitleId));
   return line;
 }

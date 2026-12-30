@@ -30,6 +30,19 @@ export function ytdlpArgs({ videoId, quality }, { outDir, jar }) {
   ];
 }
 
+/** yt-dlp fetches one caption track and nothing else. */
+export function subtitleArgs({ videoId, lang, auto }, { outDir, jar }) {
+  if (!/^[\w-]{11}$/.test(videoId || '')) throw new Error('bad video id');
+  if (!/^[A-Za-z0-9-]{2,20}$/.test(lang || '')) throw new Error('bad language');
+  return [
+    '--ignore-config', '--no-playlist', '--newline', '--skip-download',
+    auto === true ? '--write-auto-subs' : '--write-subs', '--sub-langs', lang, '--sub-format', 'vtt',
+    '-P', outDir, '-o', '%(title).150B [%(id)s].%(ext)s',
+    ...(jar ? ['--cookies', jar] : []),
+    '--', `https://www.youtube.com/watch?v=${videoId}`,
+  ];
+}
+
 /** Netscape cookie file for the youtube.com cookies the browser handed over. */
 export function cookieFile(cookies) {
   const lines = ['# Netscape HTTP Cookie File'];
@@ -87,6 +100,7 @@ function download(message) {
   const fail = (text, reason = errorReason(text)) => end({ type: 'error', reason, message: text });
 
   let child;
+  const subtitles = message.type === 'subtitles';
   let file = null;
   let lastError = '';
   try {
@@ -97,7 +111,7 @@ function download(message) {
       fs.writeFileSync(jar, cookieFile(message.cookies), { mode: 0o600 });
     }
     const [command, ...first] = config.ytdlp || ['yt-dlp'];
-    child = spawn(command, [...first, ...ytdlpArgs(message, { outDir, jar })], {
+    child = spawn(command, [...first, ...(subtitles ? subtitleArgs : ytdlpArgs)(message, { outDir, jar })], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       detached: process.platform !== 'win32', // its own group, so ffmpeg dies with it
@@ -109,7 +123,9 @@ function download(message) {
   }
 
   eachLine(child.stdout, (line) => {
-    if (line.startsWith('VDLF ')) file = line.slice(5);
+    const written = subtitles && /Writing video (?:automatic )?(?:subtitles|captions) to: (.+)$/.exec(line);
+    if (written) file = written[1];
+    else if (line.startsWith('VDLF ')) file = line.slice(5);
     else if (line.startsWith('VDLP ')) {
       const percent = parseFloat(line.slice(5));
       if (Number.isFinite(percent)) send({ type: 'progress', percent });
@@ -123,7 +139,8 @@ function download(message) {
   child.on('close', (code) => {
     if (!child) return;
     child = null;
-    if (code === 0) end({ type: 'done', file });
+    if (code === 0 && subtitles && !file) fail('YouTube gave no subtitles for that language.', 'other');
+    else if (code === 0) end({ type: 'done', file });
     else fail(lastError || `yt-dlp stopped with code ${code}`);
   });
 
@@ -143,7 +160,7 @@ function main() {
     if (started || buf.length < 4 || buf.length < 4 + buf.readUInt32LE(0)) return;
     started = true;
     const message = JSON.parse(buf.subarray(4, 4 + buf.readUInt32LE(0)).toString());
-    if (message.type === 'download') cancel = download(message);
+    if (message.type === 'download' || message.type === 'subtitles') cancel = download(message);
     else process.stdin.destroy();
   });
   process.stdin.on('end', () => { if (cancel) cancel(); });

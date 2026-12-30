@@ -22,7 +22,7 @@
     if (partial.note != null) entry.note = partial.note;
     // Card metadata (see background/sources.js)
     ['videoId', 'title', 'thumbnail', 'duration', 'width', 'height', 'bitrateKbps',
-      'container', 'group', 'ciphered'].forEach(function (k) {
+      'container', 'group', 'ciphered', 'captions'].forEach(function (k) {
       if (partial[k] != null) entry[k] = partial[k];
     });
     try {

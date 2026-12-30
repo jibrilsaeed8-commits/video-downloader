@@ -104,7 +104,8 @@ export function renderCard(source, view, ctx) {
   else if (!source.options.length) addChecking(body, source);
   else body.appendChild(controlsRow(source, option, view, a));
 
-  if (source.subtitles && !source.locked) body.appendChild(subtitleRow(h, source, view, a));
+  // A locked card still has captions: the helper fetches those.
+  if (source.subtitles && (!source.locked || source.ytId)) body.appendChild(subtitleRow(h, source, view, a));
   if (source.ytId) body.appendChild(ytRow(h, source, view.yt, a));
 
   if (view.detailsOpen && !source.locked) body.appendChild(detailsEl(source, option, a));

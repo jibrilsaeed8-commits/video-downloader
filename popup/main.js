@@ -170,9 +170,9 @@ const actions = {
   async hide(sourceId) {
     try { await send('hideSource', { tabId: state.tabId, sourceId }); } catch (err) { toast(err.message, true); }
   },
-  async ytStart(sourceId, signIn) {
+  async ytStart(sourceId, signIn, subtitleId) {
     try {
-      await send('ytStart', { tabId: state.tabId, sourceId, signIn });
+      await send('ytStart', { tabId: state.tabId, sourceId, signIn, subtitleId });
       await refreshYt();
     } catch (err) {
       toast(err.message, true);
@@ -240,7 +240,7 @@ function render() {
 
   for (const source of state.sources) {
     seen.add(source.id);
-    const view = { ...viewOf(source.id), job: jobForSource(source.id), yt: ytJobs[source.ytId] };
+    const view = { ...viewOf(source.id), job: jobForSource(source.id), yt: ytJobs[source.ytId], ytSub: ytJobs[source.ytId + ':sub'] };
     // Progress ticks don't rebuild the card (see patchProgress).
     const sig = JSON.stringify([source, { ...view, job: view.job && { ...view.job, progress: null } }, state.settings.showFinished]);
     let node = cards.querySelector(`.card[data-id="${CSS.escape(source.id)}"]`);
