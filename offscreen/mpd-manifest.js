@@ -192,6 +192,8 @@ export function parseMpd(text, mpdUrl) {
       const roles = [...kids(x.set, 'Role'), ...kids(x.rep, 'Role')].map((n) => n.attrs.value);
       const pieces = ['SegmentTemplate', 'SegmentList'].some((n) => segmentNodes(m, x, n).length);
       for (const h of repHosts(m, x)) hosts.add(h);
+      const nodes = ['SegmentTemplate', 'SegmentList', 'SegmentBase'].flatMap((n) => segmentNodes(m, x, n));
+      const timeOffset = num(inherited(nodes, 'presentationTimeOffset')) / (num(inherited(nodes, 'timescale')) || 1);
       subtitles.push({
         url: pieces ? null : x.base,
         lang,
@@ -201,6 +203,7 @@ export function parseMpd(text, mpdUrl) {
         key: `${m.periodIndex}/${x.a}/${x.r}`,
         mimeType,
         codecs,
+        ...(timeOffset ? { timeOffset } : {}),
       });
       continue;
     }

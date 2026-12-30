@@ -48,3 +48,10 @@ test('DASH: a segmented subtitle track gives its pieces by key', () => {
   const { segments } = mpdSegments(MPD, 'https://site.test/m/a.mpd', '0/2/0');
   assert.equal(segments.length, 3); // init and two pieces
 });
+
+test('DASH: a subtitle track says where its timeline starts', () => {
+  const [t] = parseMpd(`<MPD><Period><AdaptationSet contentType="text" mimeType="application/mp4" codecs="stpp">
+    <SegmentTemplate media="s-$Number$.m4s" duration="5" timescale="1000" presentationTimeOffset="12500"/>
+    <Representation id="s"/></AdaptationSet></Period></MPD>`, 'https://c.test/a.mpd').subtitles;
+  assert.equal(t.timeOffset, 12.5);
+});

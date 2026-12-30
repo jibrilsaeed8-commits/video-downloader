@@ -9,9 +9,8 @@ Next: the browser store steps that are still open (below).
 
 ### Subtitles: what is left
 
-HLS WebVTT and single-file DASH subtitles can be saved. Not yet:
-- DASH subtitles delivered in pieces, and subtitles packed in MP4 (`wvtt`,
-  `stpp`) in HLS or DASH;
+HLS and DASH subtitles can be saved. Not yet:
+- picture subtitles, and TTML styling and positions (only text and times are kept);
 - subtitle tracks of live streams, and of sites that have no manifest
   (YouTube captions, `<track>` elements);
 - putting the subtitles inside the downloaded video.

@@ -24,7 +24,7 @@ const caseFiles = ['download', 'detection', 'media', 'hiding', 'dash', 'live', '
 // state, so it matters; E2E_ONLY filters on these numbers.
 const ORDER = [
   '1', '2', '3', '3b', '4', '5', '6', '7', '8', '9', '10', '25', '26', '11', '12', '14', '16', '17', '18', '13',
-  '19', '20', '21', '23', '24', '22', '27', '28',
+  '19', '20', '21', '23', '24', '22', '27', '28', '29',
 ];
 
 (async () => {

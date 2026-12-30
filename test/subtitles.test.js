@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeVtt, createSubtitles } from '../background/subtitles.js';
+import { createSubtitles } from '../background/subtitles.js';
+import { mergeVtt } from '../background/subtitle-convert.js';
 import { buildSources } from '../background/sources.js';
 import { ctx, yt, cap } from './helpers/sources-fixture.js';
 
@@ -37,7 +38,7 @@ function setup(files, track) {
   const asked = [];
   const subtitles = createSubtitles({
     fetchImpl: async (url) => (url in files
-      ? { ok: true, status: 200, text: async () => files[url] }
+      ? { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(files[url]).buffer }
       : { ok: false, status: 404 }),
     getTabState: async () => ({ sources: [{ id: 's', kind: 'hls', title: 'My film', customName: null, pageUrl: 'https://page.test/', subtitles: [track] }] }),
     getSettings: async () => ({ folder: 'Videos' }),
@@ -96,4 +97,36 @@ test('each host gets its referer rule once per save, not once per piece', async 
   const { subtitles, asked } = setup(files, { id: 't', url: 'https://c.test/en.m3u8', format: 'hls' });
   await subtitles.save({ tabId: 1, sourceId: 's', subtitleId: 't' });
   assert.equal(asked.length, 1);
+});
+
+const PIECES_MPD = `<MPD mediaPresentationDuration="PT10S"><Period>
+  <AdaptationSet mimeType="application/ttml+xml" lang="de">
+    <SegmentTemplate media="de-$Number$.ttml" duration="5" timescale="1" presentationTimeOffset="100"/>
+    <Representation id="de"/></AdaptationSet>
+</Period></MPD>`;
+
+test('a DASH track in pieces is read from the manifest, joined and saved as .vtt', async () => {
+  const doc = (p) => `<tt><body><div>${p}</div></body></tt>`;
+  const { subtitles, saved } = setup({
+    'https://c.test/a.mpd': PIECES_MPD,
+    'https://c.test/de-1.ttml': doc('<p begin="101s" end="102s">Eins</p>'),
+    'https://c.test/de-2.ttml': doc('<p begin="106s" end="107s">Zwei</p>'),
+  }, { id: 't', url: 'https://c.test/a.mpd', key: '0/0/0', timeOffset: 100, lang: 'de', format: 'dash' });
+  await subtitles.save({ tabId: 1, sourceId: 's', subtitleId: 't' });
+  assert.equal(saved[0].filename, 'Videos/My film.de.vtt');
+  assert.equal(saved[0].url, 'blob:WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEins\n\n00:00:06.000 --> 00:00:07.000\nZwei\n');
+});
+
+test('a DASH card lists tracks in pieces and in MP4, each with what is needed to fetch it', () => {
+  const dash = { 'https://c.test/a.mpd': { ok: true, kind: 'dash', video: [], audio: [{ key: '0/0/0', bandwidth: 1, mimeType: 'audio/mp4', family: 'mp4', codecs: 'mp4a' }], pieces: [], subtitles: [
+    { url: null, key: '0/1/0', lang: 'de', name: 'de', mimeType: 'application/mp4', codecs: 'stpp.ttml.im1t', timeOffset: 3 },
+    { url: 'https://c.test/fr.mp4', key: '0/2/0', lang: 'fr', name: 'fr', mimeType: 'application/mp4', codecs: 'wvtt' },
+    { url: null, key: '0/3/0', lang: 'xx', name: 'xx', mimeType: 'application/x-unknown', codecs: null },
+  ] } };
+  const [d] = buildSources([cap({ url: 'https://c.test/a.mpd', kind: 'dash' })], ctx({ hls: dash })).sources;
+  assert.deepEqual(d.subtitles.map((t) => [t.format, t.url, t.key, t.timeOffset || 0]), [
+    ['dash', 'https://c.test/a.mpd', '0/1/0', 3],
+    ['mp4', 'https://c.test/fr.mp4', '0/2/0', 0],
+  ]);
+  assert.notEqual(d.subtitles[0].id, d.subtitles[1].id);
 });

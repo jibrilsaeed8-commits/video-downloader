@@ -56,13 +56,27 @@ function collectVariantUrls(captures, hlsInfo) {
   return { variantUrls, hintVariantUrls };
 }
 
-/** The manifest's subtitle tracks this extension can save: playlists and whole files. */
-function addSubtitles(s, info) {
+/** How a DASH subtitle track is fetched and read, or null if it can't be. */
+function dashSubtitleFormat(t) {
+  const mime = t.mimeType || '';
+  const kind = /ttml/i.test(mime) ? 'ttml' : /vtt/i.test(mime) ? 'vtt'
+    : /mp4/i.test(mime) && /^(wvtt|stpp)/i.test(t.codecs || '') ? 'mp4' : null;
+  if (!kind) return null;
+  return t.url ? kind : 'dash'; // no single file: the manifest lists its pieces
+}
+
+/** The manifest's subtitle tracks, added to the card. `manifestUrl`: the .mpd they came from. */
+function addSubtitles(s, info, manifestUrl) {
   for (const t of info.subtitles || []) {
-    const format = info.kind !== 'dash' ? 'hls'
-      : /ttml/i.test(t.mimeType || '') ? 'ttml' : /vtt/i.test(t.mimeType || '') ? 'vtt' : null;
-    if (!t.url || !format || s.subtitles?.some((x) => x.url === t.url)) continue;
-    (s.subtitles ||= []).push({ id: hash('sub:' + t.url), url: t.url, lang: t.lang, name: t.name, forced: !!t.forced, format });
+    const format = info.kind === 'dash' ? dashSubtitleFormat(t) : 'hls';
+    const url = format === 'dash' ? manifestUrl : t.url;
+    if (!format || !url) continue;
+    const id = hash('sub:' + url + ' ' + (t.key || ''));
+    if (s.subtitles?.some((x) => x.id === id)) continue;
+    (s.subtitles ||= []).push({
+      id, url, lang: t.lang, name: t.name, forced: !!t.forced, format,
+      ...(t.key ? { key: t.key } : {}), ...(t.timeOffset ? { timeOffset: t.timeOffset } : {}),
+    });
   }
 }
 
@@ -145,7 +159,7 @@ function addDashCapture(groups, ctx, hlsInfo, c) {
   if (typeof info.duration === 'number') s.duration = info.duration;
   if (info.encrypted) { s.locked = lockOf('drm'); return; }
   if (info.live) s.live = true;
-  else addSubtitles(s, info);
+  else addSubtitles(s, info, c.url);
   s.options = dashOptions(c.url, info, ctx.language);
   if (!s.options.length) s.probeFailed = true; // no quality this extension can save
 }

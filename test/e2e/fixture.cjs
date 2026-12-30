@@ -40,7 +40,7 @@ const { spawnSync } = require('child_process');
 
 const PORT = 8765;
 const SEGMENT_DELAY_MS = 150;
-const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v14');
+const DIR = path.join(os.tmpdir(), 'vdl-e2e-fixture-v15');
 /**
  * A leading dot, a family emoji held together by invisible joiners, Persian
  * with its half-space, and far more than 255 bytes of Japanese.
@@ -166,6 +166,17 @@ setTimeout(() => { document.title = 'E2E Sounds loaded'; }, 500);</script>`);
   fs.writeFileSync(path.join(DIR, 'sub-2.vtt'), ['WEBVTT\n', cue(3, 5, 'Across'), cue(6, 7, 'Last line é')].join('\n'));
   fs.writeFileSync(path.join(DIR, 'subs.html'), `<!doctype html><title>E2E Subs</title><p>E2E Subs</p>
 <script>fetch('subs.m3u8').then(r=>r.text()).finally(()=>{document.title='E2E Subs loaded'});</script>`);
+  // dashsubs.html: the DASH stream plus a TTML-in-MP4 track, as init + one piece.
+  const stpp = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'subtitles-stpp.mp4'));
+  const moof = stpp.indexOf('moof') - 4;
+  fs.writeFileSync(path.join(DIR, 'st-init.mp4'), stpp.subarray(0, moof));
+  fs.writeFileSync(path.join(DIR, 'st-1.m4s'), stpp.subarray(moof));
+  fs.writeFileSync(path.join(DIR, 'dashsubs.mpd'), fs.readFileSync(path.join(DIR, 'stream.mpd'), 'utf8').replace('</Period>',
+    '<AdaptationSet contentType="text" mimeType="application/mp4" codecs="stpp" lang="en">'
+    + '<SegmentTemplate initialization="st-init.mp4" media="st-$Number$.m4s" duration="30" timescale="1"/>'
+    + '<Representation id="st" bandwidth="1000"/></AdaptationSet></Period>'));
+  fs.writeFileSync(path.join(DIR, 'dashsubs.html'), `<!doctype html><title>E2E DashSubs</title><p>E2E DashSubs</p>
+<script>fetch('dashsubs.mpd').then(r=>r.text()).finally(()=>{document.title='E2E DashSubs loaded'});</script>`);
   fs.writeFileSync(path.join(DIR, 'DONE'), '');
 }
 
