@@ -85,6 +85,7 @@ function cardFor(groups, ctx, key, kind, c) {
 function addExtractorCapture(groups, ctx, hlsInfo, c) {
   const key = 'fmt:' + (c.source || hostOf(c.pageUrl)) + ':' + (c.videoId || c.pageUrl || '');
   const s = cardFor(groups, ctx, key, 'fmt', c);
+  if (c.source === 'youtube' && /^[\w-]{11}$/.test(c.videoId || '')) s.ytId = c.videoId;
   if (c.ciphered || c.kind === 'ciphered') { s._ciphered++; return; }
   if (c.kind === 'hls') {
     const info = hlsInfo[c.url];

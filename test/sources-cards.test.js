@@ -257,3 +257,9 @@ test('a title made of thousands of spaces is cleaned at once', () => {
   cleanTitle('a' + ' '.repeat(60000) + 'b');
   assert.ok(performance.now() - t0 < 500, 'took ' + Math.round(performance.now() - t0) + ' ms');
 });
+
+test('a YouTube card carries its video id for the yt-dlp helper; other ids do not', () => {
+  const card = (extra) => buildSources([yt({ url: 'youtube://ciphered/x/1', ciphered: true, ...extra })], ctx()).sources[0];
+  assert.equal(card({ videoId: 'abcdefghijk' }).ytId, 'abcdefghijk');
+  assert.equal(card({ videoId: '--exec=calc' }).ytId, undefined);
+});

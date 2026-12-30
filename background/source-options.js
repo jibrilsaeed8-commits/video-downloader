@@ -7,7 +7,7 @@
 import { extLabel } from './filename-core.js';
 
 const LOCK_HINTS = {
-  ciphered: 'YouTube encrypts these streams. Command-line tools such as yt-dlp can still download them.',
+  ciphered: 'YouTube only serves these streams to its own player. Command-line tools such as yt-dlp can still download them.',
   'encrypted-hls': 'This stream is encrypted and this extension can\'t decrypt it.',
   'live-none': 'This live stream has no quality this extension can record.',
   drm: 'This stream is protected (DRM) and can\'t be downloaded.',

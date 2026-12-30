@@ -17,11 +17,31 @@ A Chrome, Edge and Firefox MV3 browser extension that detects and downloads vide
 | DASH (`.mpd`) | Yes | Yes — muxed to MP4 (WEBM / MKV when the codecs need it), MP3 (320/192/128 kbps), or original audio (.m4a / .webm / .mka) | SegmentTemplate (incl. SegmentTimeline), SegmentList and SegmentBase. The longest period is used (the newest one for a live manifest). Pieces named like files (e.g. `seg_12.m4v`) don't get their own cards. Protected (DRM) manifests are locked cards. Requires ffmpeg.wasm vendor files |
 | Vimeo public videos | Yes (extractor) | Yes | Progressive files and HLS streams |
 | YouTube — uncipered streams | Yes (extractor) | Yes | Many short/embed videos |
-| YouTube — ciphered streams | Detected | Disabled | Locked card (amber badge when everything is locked); use yt-dlp |
-| YouTube 720p+ with sound | — | Not yet | Video-only and audio-only formats are listed separately; merging is planned |
+| YouTube — ciphered or player-only (SABR) streams, which is most videos | Detected | Disabled | Locked card (amber badge when everything is locked); use yt-dlp |
+| YouTube 720p+ with sound | — | Not yet | Or one click with the optional yt-dlp helper (below) |
 | DRM (Widevine/PlayReady) | No | No | Cannot be downloaded by any extension |
 
 ---
+
+## YouTube 720p and higher (optional helper)
+
+The browser cannot fetch most YouTube streams itself. A small helper lets the
+extension run [yt-dlp](https://github.com/yt-dlp/yt-dlp) for you: a YouTube card
+then has **Download with yt-dlp**. The file goes to your Downloads folder, at
+the quality set in Settings (or the next one down).
+
+You need Node.js, yt-dlp and ffmpeg. Click the button once and the card shows
+the setup command with your extension's ID. Run it in this folder:
+
+- Windows: `powershell -ExecutionPolicy Bypass -File helper\install.ps1 -ExtensionId <ID>`
+  (remove with `-Uninstall`)
+- Linux: `sh helper/install.sh <ID>` (remove with `--uninstall`). Snap and
+  Flatpak browsers can't use it.
+
+If YouTube asks for a sign-in ("confirm you're not a bot"), the card offers
+**Use my sign-in**. That hands this browser's youtube.com cookies to yt-dlp for
+that one download, through a temporary file that is deleted afterwards. They are
+your login: YouTube may restrict accounts used with yt-dlp.
 
 ## Install
 
@@ -268,6 +288,7 @@ The extension has four parts. The **service worker** (`background/`) captures me
 - The extension only talks to the servers the page itself loads (or names in its scripts) video from: it reads detected HLS playlists and DASH (`.mpd`) manifests, and playlists the page names in its own scripts (to list qualities), asks for the first byte of file links found in the page (to skip ones that are really web pages, and to show their size), fetches the first few MB of a file (plus its index when that sits at the end of the file, up to 8 MB) or the first segment of a stream to make a preview frame for cards the site gives no thumbnail — only while the popup is open — and downloads what you click. Nothing goes anywhere else.
 - Many video servers refuse requests without the site's `Referer` (HTTP 412/403). For each detected video host, a `declarativeNetRequest` session rule sets `Referer` to the page's origin (what a browser sends anyway) on the extension's **own** requests only — never on your normal browsing. Those rules can't reach `chrome.downloads` (a browser limit), so direct files those servers refuse are fetched in the offscreen document instead, then saved; for the rest of the session, that host's files go there first.
 - ffmpeg.wasm runs **entirely locally** in the offscreen document — no data is sent to any external service.
+- The optional yt-dlp helper runs only when you click **Download with yt-dlp**; yt-dlp then talks to YouTube itself. Your youtube.com cookies are read only when you click **Use my sign-in**.
 - No analytics, telemetry, or third-party scripts are included.
 - `chrome.storage.local` (settings and download history) and `chrome.storage.session` (capture cache) are used. No data leaves the browser.
 

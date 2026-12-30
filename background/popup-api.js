@@ -19,7 +19,7 @@ import { saveSettings, normalizeSettings } from './settings.js';
  * @param {ReturnType<import('./settings-cache.js').createSettingsCache>} o.settingsCache
  * @returns {Record<string, (m: object) => Promise<object>>} request type → handler
  */
-export function createPopupHandlers({ tabState, queue, probe, requestFrames, startDownload, clearTab, onChange, settingsCache }) {
+export function createPopupHandlers({ tabState, queue, probe, requestFrames, startDownload, clearTab, onChange, settingsCache, ytdlp }) {
   const { getTabState } = tabState;
   const { getSettings } = settingsCache;
 
@@ -47,6 +47,9 @@ export function createPopupHandlers({ tabState, queue, probe, requestFrames, sta
   /** request type → async handler returning the reply payload */
   return {
     async download(m) { return startDownload(m); },
+    async ytStart(m) { return ytdlp.start(m); },
+    async ytCancel(m) { return ytdlp.cancel(m); },
+    async ytStatus() { return { jobs: ytdlp.status() }; },
     async cancel(m) { await queue.cancel(m.jobId); return {}; },
     async stop(m) { await queue.stop(m.jobId); return {}; },
     async rename(m) {

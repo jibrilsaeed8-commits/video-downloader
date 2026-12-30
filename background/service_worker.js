@@ -38,6 +38,7 @@ import { createCaptureIntake } from './capture-intake.js';
 import { createDownloadController, jobHosts } from './download-controller.js';
 import { createPopupHandlers } from './popup-api.js';
 import { createMessageRouter } from './messages.js';
+import { createYtdlp } from './ytdlp.js';
 
 // =============================================================================
 // Parts, in dependency order. The queue is built last of the core parts but
@@ -112,6 +113,7 @@ const popupHandlers = createPopupHandlers({
   clearTab,
   onChange: tabChanged,
   settingsCache,
+  ytdlp: createYtdlp({ chrome, getTabState: tabState.getTabState, getSettings: settingsCache.getSettings }),
 });
 
 const router = createMessageRouter({

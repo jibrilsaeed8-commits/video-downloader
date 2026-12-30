@@ -170,6 +170,17 @@ const actions = {
   async hide(sourceId) {
     try { await send('hideSource', { tabId: state.tabId, sourceId }); } catch (err) { toast(err.message, true); }
   },
+  async ytStart(sourceId, signIn) {
+    try {
+      await send('ytStart', { tabId: state.tabId, sourceId, signIn });
+      await refreshYt();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  },
+  async ytCancel(videoId) {
+    try { await send('ytCancel', { videoId }); await refreshYt(); } catch (err) { toast(err.message, true); }
+  },
   toggleDetails(sourceId) { const v = viewOf(sourceId); v.detailsOpen = !v.detailsOpen; render(); },
   toggleWhy(sourceId) { const v = viewOf(sourceId); v.whyOpen = !v.whyOpen; render(); },
   confirm(sourceId, on) { viewOf(sourceId).confirming = on; render(); },
@@ -194,6 +205,16 @@ function jobForSource(sourceId) {
   return found;
 }
 
+// yt-dlp jobs live in the background and are asked for, not pushed.
+let ytJobs = {};
+async function refreshYt() {
+  const { jobs } = await send('ytStatus');
+  if (JSON.stringify(jobs) === JSON.stringify(ytJobs)) return;
+  ytJobs = jobs;
+  render();
+}
+setInterval(() => { refreshYt().catch(() => {}); }, 1000);
+
 function render() {
   if (state.view !== 'list') return;
   const cards = $('cards');
@@ -203,7 +224,7 @@ function render() {
 
   for (const source of state.sources) {
     seen.add(source.id);
-    const view = { ...viewOf(source.id), job: jobForSource(source.id) };
+    const view = { ...viewOf(source.id), job: jobForSource(source.id), yt: ytJobs[source.ytId] };
     // Progress ticks don't rebuild the card (see patchProgress).
     const sig = JSON.stringify([source, { ...view, job: view.job && { ...view.job, progress: null } }, state.settings.showFinished]);
     let node = cards.querySelector(`.card[data-id="${CSS.escape(source.id)}"]`);

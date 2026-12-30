@@ -106,6 +106,8 @@
       }));
     }
 
+    var sabr = !!streamingData.serverAbrStreamingUrl;
+
     function emit(fmt, muxed) {
       if (!fmt) return;
       var itag = fmt.itag || '';
@@ -130,19 +132,20 @@
           source: 'youtube',
           pageTitle: baseTitle + ' - ' + label + ' (itag ' + itag + ')',
         }, fields)));
-      } else if (fmt.signatureCipher || fmt.cipher) {
-        // Ciphered stream — cannot be downloaded without running the JS player
+      } else if (fmt.signatureCipher || fmt.cipher || (sabr && !fmt.drmFamilies)) {
+        // Ciphered, or served only to YouTube's own player (SABR, no address at
+        // all): cannot be downloaded without running the JS player
         sendEntry(withMeta(Object.assign({
           url: 'youtube://ciphered/' + videoId + '/' + itag,
           kind: 'ciphered',
           ciphered: true,
           source: 'youtube',
           pageTitle: 'YouTube ciphered stream — itag ' + itag + ' ' + label,
-          note: 'YouTube ciphered streams require running their JS player\'s ' +
-            'signature decipher. Use yt-dlp from the command line for these.',
+          note: 'YouTube only serves this stream to its own player. Use yt-dlp ' +
+            'from the command line for it.',
         }, fields)));
       }
-      // formats with neither url nor cipher (e.g. DRM-only) are silently skipped
+      // other formats with neither url nor cipher (e.g. DRM-only) are skipped
     }
 
     if (Array.isArray(streamingData.formats)) {

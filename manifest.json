@@ -13,7 +13,9 @@
     "activeTab",
     "webNavigation",
     "notifications",
-    "declarativeNetRequestWithHostAccess"
+    "declarativeNetRequestWithHostAccess",
+    "cookies",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"
