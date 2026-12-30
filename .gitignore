@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.superpowers/
+
+# ffmpeg.wasm binaries (see vendor/ffmpeg/README.md)
+vendor/ffmpeg/*
+!vendor/ffmpeg/README.md
