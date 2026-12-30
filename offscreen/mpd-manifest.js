@@ -66,6 +66,12 @@ function trackType(contentType, mimeType, codecs) {
   return null;
 }
 
+/** A subtitle track: a text set, a text or TTML file, or either packed in MP4. */
+function isText(contentType, mimeType, codecs) {
+  if (contentType) return contentType === 'text';
+  return /^text\/|^application\/ttml/i.test(mimeType || '') || /^(wvtt|stpp)/i.test(codecs || '');
+}
+
 function familyOf(mimeType) {
   if (/^(video|audio)\/mp4$/i.test(mimeType || '')) return 'mp4';
   if (/^(video|audio)\/webm$/i.test(mimeType || '')) return 'webm';
@@ -165,20 +171,40 @@ function repHosts(m, x) {
  * @param {string} text  the .mpd document
  * @param {string} mpdUrl
  * @returns {{live: boolean, encrypted: boolean, duration: number|null, periodIndex: number,
- *   video: object[], audio: object[], hosts: string[]}}
+ *   video: object[], audio: object[], subtitles: object[], hosts: string[]}}
+ *   A subtitle's `url` is null when it comes in pieces: use mpdSegments with its `key`.
  */
 export function parseMpd(text, mpdUrl) {
   const m = manifest(text, mpdUrl);
   const video = [];
   const audio = [];
+  const subtitles = [];
   const hosts = new Set();
   for (const x of representations(m)) {
     const mimeType = x.attr('mimeType') || null;
     const codecs = x.attr('codecs') || null;
     const type = trackType(x.attr('contentType'), mimeType, codecs);
-    if (!type) continue;
     const role = child(x.rep, 'Role') || child(x.set, 'Role');
     const label = child(x.rep, 'Label') || child(x.set, 'Label');
+    const name = (label && label.text.trim()) || x.attr('label') || null;
+    if (isText(x.attr('contentType'), mimeType, codecs)) {
+      const lang = x.attr('lang') || null;
+      const roles = [...kids(x.set, 'Role'), ...kids(x.rep, 'Role')].map((n) => n.attrs.value);
+      const pieces = ['SegmentTemplate', 'SegmentList'].some((n) => segmentNodes(m, x, n).length);
+      for (const h of repHosts(m, x)) hosts.add(h);
+      subtitles.push({
+        url: pieces ? null : x.base,
+        lang,
+        name: name || lang || 'subtitles',
+        isDefault: roles.includes('main'),
+        forced: roles.includes('forced-subtitle'),
+        key: `${m.periodIndex}/${x.a}/${x.r}`,
+        mimeType,
+        codecs,
+      });
+      continue;
+    }
+    if (!type) continue;
     const rep = {
       key: `${m.periodIndex}/${x.a}/${x.r}`,
       id: x.rep.attrs.id || null,
@@ -191,7 +217,7 @@ export function parseMpd(text, mpdUrl) {
       family: familyOf(mimeType),
       lang: x.attr('lang') || null,
       role: role ? role.attrs.value || null : null,
-      label: (label && label.text.trim()) || x.attr('label') || null,
+      label: name,
       setIndex: x.a,
     };
     for (const h of repHosts(m, x)) hosts.add(h);
@@ -204,6 +230,7 @@ export function parseMpd(text, mpdUrl) {
     periodIndex: m.periodIndex,
     video,
     audio,
+    subtitles,
     hosts: [...hosts],
   };
 }

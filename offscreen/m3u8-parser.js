@@ -98,19 +98,33 @@ export function parseM3U8(text, baseUrl) {
  * The variants of a master playlist, best first, with their audio renditions.
  * @param {string[]} lines
  * @param {string} baseUrl
- * @returns {{kind: 'master', variants: object[], audioOnly: Array<{url: string, name: string}>}}
+ * @returns {{kind: 'master', variants: object[], audioOnly: Array<{url: string, name: string}>,
+ *   subtitles: Array<{url: string, lang: ?string, name: string, isDefault: boolean, forced: boolean}>}}
  */
 function parseMaster(lines, baseUrl) {
   var variants = [];
   var pendingVariant = null;
   /** GROUP-ID → Array<{uri, isDefault}> for TYPE=AUDIO renditions */
   var audioGroups = {};
+  var subtitles = [];
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
     if (!line || line === '#EXTM3U') continue;
 
     if (line.startsWith('#EXT-X-MEDIA:')) {
       var media = parseAttrs(line.slice('#EXT-X-MEDIA:'.length));
+      if (media['TYPE'] === 'SUBTITLES' && media['URI']) {
+        var subUrl = resolveUrl(media['URI'], baseUrl);
+        if (!subtitles.some(function(t) { return t.url === subUrl; })) {
+          subtitles.push({
+            url: subUrl,
+            lang: media['LANGUAGE'] || null,
+            name: media['NAME'] || media['LANGUAGE'] || 'subtitles',
+            isDefault: media['DEFAULT'] === 'YES',
+            forced: media['FORCED'] === 'YES',
+          });
+        }
+      }
       if (media['TYPE'] === 'AUDIO' && media['GROUP-ID']) {
         var g = audioGroups[media['GROUP-ID']] || (audioGroups[media['GROUP-ID']] = []);
         g.push({
@@ -180,7 +194,7 @@ function parseMaster(lines, baseUrl) {
   // Sort descending by bandwidth
   variants.sort(function(a, b) { return b.bandwidth - a.bandwidth; });
 
-  return { kind: 'master', variants, audioOnly };
+  return { kind: 'master', variants, audioOnly, subtitles };
 }
 
 /**
