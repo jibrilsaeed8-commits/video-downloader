@@ -60,11 +60,11 @@ test('shipList keeps the extension and drops dev files', () => {
     'manifest.json', 'LICENSE', 'README.md', 'PLAN.md', 'package.json', 'package-lock.json',
     'background/service_worker.js', 'content/content.js', 'offscreen/offscreen.html',
     'popup/popup.html', 'icons/icon16.png', 'vendor/ffmpeg/ffmpeg-core.wasm', 'vendor/ffmpeg/README.md',
-    'test/build.test.js', 'test/e2e/run.cjs', 'docs/BACKLOG.md', 'scripts/build.mjs',
+    'helper/install.ps1', 'test/build.test.js', 'test/e2e/run.cjs', 'docs/BACKLOG.md', 'scripts/build.mjs',
     'node_modules/playwright-core/index.js', 'dist/edge/manifest.json', '.superpowers/x/progress.md',
   ];
   assert.deepEqual(shipList(all), [
-    'LICENSE', 'background/service_worker.js', 'content/content.js', 'icons/icon16.png',
+    'LICENSE', 'background/service_worker.js', 'content/content.js', 'helper/install.ps1', 'icons/icon16.png',
     'manifest.json', 'offscreen/offscreen.html', 'popup/popup.html',
     'vendor/ffmpeg/README.md', 'vendor/ffmpeg/ffmpeg-core.wasm',
   ]);

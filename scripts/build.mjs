@@ -40,7 +40,7 @@ export const TARGETS = ['chrome', 'edge', 'opera', 'firefox'];
 export const GECKO_ID = 'video-downloader@extension';
 
 /** Top-level folders and files that make up the extension; everything else is dev-only. */
-const SHIP_DIRS = ['background', 'content', 'offscreen', 'popup', 'icons', 'vendor'];
+const SHIP_DIRS = ['background', 'content', 'offscreen', 'popup', 'icons', 'vendor', 'helper'];
 const SHIP_FILES = ['manifest.json', 'LICENSE'];
 
 /**

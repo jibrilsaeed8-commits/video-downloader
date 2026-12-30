@@ -2,7 +2,7 @@
 
 A Chrome, Edge and Firefox MV3 browser extension that detects and downloads videos from web pages, including direct progressive files, HLS streams (muxed to MP4 via ffmpeg.wasm), and site-specific extractions for Vimeo and YouTube.
 
-**Status: 1.0.1 — unpacked-load only.** This extension is not published to a store and must be side-loaded in developer mode. It will not pass Web Store review due to YouTube ToS restrictions. `npm run build` makes the per-browser packages (see Development).
+**Status: 1.0.2 — unpacked-load only.** This extension is not published to a store and must be side-loaded in developer mode. It will not pass Web Store review due to YouTube ToS restrictions. `npm run build` makes the per-browser packages (see Development).
 
 ---
 
